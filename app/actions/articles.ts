@@ -1,5 +1,7 @@
 'use server'
 
+import { getCurrentCompanyId } from '@/lib/company'
+
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 
@@ -44,8 +46,9 @@ export async function createArticle(formData: FormData) {
         }
     }
 
-    // 4. Insertion en base de l'article parent
-    const { data: newArticle, error } = await supabase.from('articles').insert({
+    // 4. Insertion en base de l'article parent avec rattachement entreprise
+    const companyId = await getCurrentCompanyId(supabase)
+    const insertPayload: any = {
         name,
         category,
         unit,
@@ -56,8 +59,18 @@ export async function createArticle(formData: FormData) {
         supplier,
         reference,
         tva,
+        company_id: companyId,
         created_by: user.id
-    }).select().single()
+    }
+
+    let { data: newArticle, error } = await supabase.from('articles').insert(insertPayload).select().single()
+
+    if (error && (error.code === 'PGRST204' || error.message?.includes('company_id'))) {
+        const { company_id, ...fallbackPayload } = insertPayload
+        const retry = await supabase.from('articles').insert(fallbackPayload).select().single()
+        newArticle = retry.data
+        error = retry.error
+    }
 
     if (error) {
         console.error(error)
@@ -77,6 +90,61 @@ export async function createArticle(formData: FormData) {
     }
 
     // 6. Rafraîchir la page pour afficher le nouvel article
+    revalidatePath('/dashboard/articles')
+    return { success: true }
+}
+
+export async function updateArticleAction(id: string, formData: FormData) {
+    const supabase = await createClient()
+
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return { error: "Non autorisé" }
+
+    const name = formData.get('name') as string
+    const category = formData.get('category') as string
+    const unit = formData.get('unit') as string
+    const price_ht = parseFloat(formData.get('price_ht') as string) || 0
+    const cost_ht = parseFloat(formData.get('cost_ht') as string) || 0
+    const stock = parseInt(formData.get('stock') as string) || 0
+    const min_stock = parseInt(formData.get('min_stock') as string) || 0
+    const supplier = formData.get('supplier') as string || null
+    const reference = formData.get('reference') as string || null
+    const tva = parseFloat(formData.get('tva') as string) || 20
+
+    const { error } = await supabase.from('articles').update({
+        name,
+        category,
+        unit,
+        price_ht,
+        cost_ht,
+        stock,
+        min_stock,
+        supplier,
+        reference,
+        tva
+    }).eq('id', id)
+
+    if (error) {
+        console.error("Erreur mise à jour article:", error)
+        return { error: "Erreur lors de la mise à jour" }
+    }
+
+    revalidatePath('/dashboard/articles')
+    return { success: true }
+}
+
+export async function deleteArticleAction(id: string) {
+    const supabase = await createClient()
+
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return { error: "Non autorisé" }
+
+    const { error } = await supabase.from('articles').delete().eq('id', id)
+    if (error) {
+        console.error("Erreur suppression article:", error)
+        return { error: error.message }
+    }
+
     revalidatePath('/dashboard/articles')
     return { success: true }
 }

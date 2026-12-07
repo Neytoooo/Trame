@@ -24,8 +24,8 @@ import {
     Wallet,
     Calendar,
     ArrowUpRight,
-    Check
-} from 'lucide-react'
+    Check,} from 'lucide-react'
+import CompanyOrganigram from './CompanyOrganigram'
 import { TeamMember, CompanyTotals, computeCompanyTotals } from '@/lib/teamData'
 import StatusBadge from '@/components/ui/StatusBadge'
 import PillButton from '@/components/ui/PillButton'
@@ -38,7 +38,7 @@ interface TeamPerformanceClientProps {
 }
 
 type SortOption = 'ca' | 'devis_attente' | 'conversion' | 'chantiers' | 'clients' | 'nb_devis' | 'nb_factures'
-type ViewMode = 'cards' | 'table' | 'org3d'
+type ViewMode = 'organigramme' | 'org3d' | 'cards' | 'table'
 
 export default function TeamPerformanceClient({
     initialMembers,
@@ -48,26 +48,8 @@ export default function TeamPerformanceClient({
     const [searchQuery, setSearchQuery] = useState('')
     const [selectedRole, setSelectedRole] = useState<string>('all')
     const [sortBy, setSortBy] = useState<SortOption>('ca')
-    const [viewMode, setViewMode] = useState<ViewMode>('cards')
+    const [viewMode, setViewMode] = useState<ViewMode>('organigramme')
     const [selectedMember, setSelectedMember] = useState<TeamMember | null>(null)
-    const [isAddModalOpen, setIsAddModalOpen] = useState(false)
-
-    // Form state for new collaborator
-    const [newMemberForm, setNewMemberForm] = useState({
-        prenom: '',
-        nom: '',
-        role: 'Chargé d\'Affaires BTP',
-        email: '',
-        telephone: '+33 6 ',
-        accentColor: 'indigo' as TeamMember['accentColor'],
-        statut: 'Actif' as TeamMember['statut'],
-        caEncaisse: 0,
-        devisEnAttente: 0,
-        nbDevis: 0,
-        nbFactures: 0,
-        nbChantiers: 0,
-        nbClients: 0
-    })
 
     // Formatting helpers
     const formatCurrency = (val: number) => {
@@ -140,61 +122,7 @@ export default function TeamPerformanceClient({
         }
     }
 
-    // Handle adding a new collaborator
-    const handleAddCollaborateur = (e: React.FormEvent) => {
-        e.preventDefault()
-        if (!newMemberForm.prenom || !newMemberForm.nom) return
 
-        const initials = `${newMemberForm.prenom[0] || ''}${newMemberForm.nom[0] || ''}`.toUpperCase()
-        const conversion = newMemberForm.nbDevis > 0
-            ? Math.round((newMemberForm.nbFactures / newMemberForm.nbDevis) * 100)
-            : 0
-        const panier = newMemberForm.nbFactures > 0
-            ? Math.round(newMemberForm.caEncaisse / newMemberForm.nbFactures)
-            : 0
-
-        const newCollaborateur: TeamMember = {
-            id: `member-${Date.now()}`,
-            prenom: newMemberForm.prenom,
-            nom: newMemberForm.nom,
-            role: newMemberForm.role,
-            email: newMemberForm.email || `${newMemberForm.prenom.toLowerCase()}.${newMemberForm.nom[0].toLowerCase()}@trame-btp.fr`,
-            telephone: newMemberForm.telephone,
-            initials: initials || 'CO',
-            accentColor: newMemberForm.accentColor,
-            statut: newMemberForm.statut,
-            caEncaisse: Number(newMemberForm.caEncaisse) || 0,
-            devisEnAttente: Number(newMemberForm.devisEnAttente) || 0,
-            nbDevis: Number(newMemberForm.nbDevis) || 0,
-            nbFactures: Number(newMemberForm.nbFactures) || 0,
-            tauxConversion: conversion,
-            panierMoyen: panier,
-            nbChantiers: Number(newMemberForm.nbChantiers) || 0,
-            nbClients: Number(newMemberForm.nbClients) || 0,
-            chantiersList: [],
-            clientsList: [],
-            derniersDevis: [],
-            dernieresFactures: []
-        }
-
-        setMembers(prev => [newCollaborateur, ...prev])
-        setIsAddModalOpen(false)
-        setNewMemberForm({
-            prenom: '',
-            nom: '',
-            role: 'Chargé d\'Affaires BTP',
-            email: '',
-            telephone: '+33 6 ',
-            accentColor: 'indigo',
-            statut: 'Actif',
-            caEncaisse: 0,
-            devisEnAttente: 0,
-            nbDevis: 0,
-            nbFactures: 0,
-            nbChantiers: 0,
-            nbClients: 0
-        })
-    }
 
     return (
         <div className="h-full flex flex-col overflow-hidden">
@@ -222,6 +150,18 @@ export default function TeamPerformanceClient({
                         {/* View Mode Toggle: Clean Pill */}
                         <div className="flex items-center bg-slate-100 dark:bg-[#131B2A] border border-slate-200/90 dark:border-slate-800 rounded-xl p-1">
                             <button
+                                onClick={() => setViewMode('organigramme')}
+                                title="Vue Organigramme 3D Métal"
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                                    viewMode === 'organigramme'
+                                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs font-semibold'
+                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                }`}
+                            >
+                                <Network size={14} />
+                                <span className="hidden sm:inline">Organigramme 3D</span>
+                            </button>
+                            <button
                                 onClick={() => setViewMode('cards')}
                                 title="Vue Cartes"
                                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
@@ -247,7 +187,7 @@ export default function TeamPerformanceClient({
                             </button>
                             <button
                                 onClick={() => setViewMode('org3d')}
-                                title="Organigramme 3D"
+                                title="Organigramme 3D Interactif"
                                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                                     viewMode === 'org3d'
                                         ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-xs font-semibold'
@@ -255,22 +195,16 @@ export default function TeamPerformanceClient({
                                 }`}
                             >
                                 <Network size={14} />
-                                <span className="hidden sm:inline">Organigramme 3D</span>
+                                <span className="hidden sm:inline">Vue 3D</span>
                             </button>
                         </div>
 
-                        {/* Add collaborator button */}
-                        <PillButton
-                            onClick={() => setIsAddModalOpen(true)}
-                            variant="primary"
-                            icon={<Plus size={14} />}
-                        >
-                            Nouveau collaborateur
-                        </PillButton>
+
                     </div>
                 </div>
 
-                {/* Filters & Sorting Bar */}
+                {/* Filters & Sorting Bar (Cartes & Tableau) */}
+                {viewMode !== 'organigramme' && (
                 <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white dark:bg-[#131B2A] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-2.5 shadow-xs">
                     {/* Search */}
                     <div className="relative flex-1 min-w-[200px] max-w-md">
@@ -360,11 +294,19 @@ export default function TeamPerformanceClient({
                         </div>
                     </div>
                 </div>
+                )}
             </div>
 
-            {/* =========================================================================
-                2. SCROLLABLE BODY (Executive KPI Cards, Members Grid/Table, Company Report)
-               ========================================================================= */}
+            {/* 2. SCROLLABLE BODY */}
+            {viewMode === 'organigramme' ? (
+                <div className="flex-1 min-h-0 flex flex-col pt-1 pb-2">
+                    <CompanyOrganigram
+                        members={members}
+                        companyTotals={companyTotals}
+                        onSelectMemberDetails={(m) => setSelectedMember(m)}
+                    />
+                </div>
+            ) : (
             <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-8 space-y-6">
 
                 {/* -------------------------------------------------------------
@@ -826,6 +768,7 @@ export default function TeamPerformanceClient({
                 </div>
 
             </div>
+            )}
 
             {/* =========================================================================
                 3. SLIDE-OVER DRAWER (Detailed Collaborator Profile)
@@ -1066,220 +1009,6 @@ export default function TeamPerformanceClient({
                 )}
             </AnimatePresence>
 
-            {/* =========================================================================
-                4. MODAL: NOUVEAU COLLABORATEUR
-               ========================================================================= */}
-            <AnimatePresence>
-                {isAddModalOpen && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                        <motion.div
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            onClick={() => setIsAddModalOpen(false)}
-                            className="absolute inset-0 bg-slate-900/40 backdrop-blur-xs"
-                        />
-
-                        <motion.div
-                            initial={{ scale: 0.96, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.96, opacity: 0 }}
-                            className="relative w-full max-w-lg bg-white dark:bg-[#131B2A] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-2xl z-10 overflow-hidden"
-                        >
-                            <div className="flex items-center justify-between pb-4 border-b border-slate-200/80 dark:border-slate-800">
-                                <div>
-                                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                                        Nouveau Collaborateur
-                                    </h2>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                                        Renseignez les coordonnées et informations de suivi opérationnel
-                                    </p>
-                                </div>
-                                <button
-                                    onClick={() => setIsAddModalOpen(false)}
-                                    className="p-1 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors cursor-pointer"
-                                >
-                                    <X size={18} />
-                                </button>
-                            </div>
-
-                            <form onSubmit={handleAddCollaborateur} className="space-y-4 pt-4">
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                            Prénom *
-                                        </label>
-                                        <input
-                                            type="text"
-                                            required
-                                            value={newMemberForm.prenom}
-                                            onChange={e => setNewMemberForm({ ...newMemberForm, prenom: e.target.value })}
-                                            placeholder="ex: Julien"
-                                            className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                            Nom *
-                                        </label>
-                                        <input
-                                            type="text"
-                                            required
-                                            value={newMemberForm.nom}
-                                            onChange={e => setNewMemberForm({ ...newMemberForm, nom: e.target.value })}
-                                            placeholder="ex: Fontaine"
-                                            className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                        Poste / Fonction BTP
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={newMemberForm.role}
-                                        onChange={e => setNewMemberForm({ ...newMemberForm, role: e.target.value })}
-                                        placeholder="ex: Chargé d'Affaires Couverture"
-                                        className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                    />
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                            Email professionnel
-                                        </label>
-                                        <input
-                                            type="email"
-                                            value={newMemberForm.email}
-                                            onChange={e => setNewMemberForm({ ...newMemberForm, email: e.target.value })}
-                                            placeholder="julien.f@trame-btp.fr"
-                                            className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                            Téléphone
-                                        </label>
-                                        <input
-                                            type="text"
-                                            value={newMemberForm.telephone}
-                                            onChange={e => setNewMemberForm({ ...newMemberForm, telephone: e.target.value })}
-                                            className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                        />
-                                    </div>
-                                </div>
-
-                                {/* Metrics Inputs */}
-                                <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
-                                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">
-                                        Données d'activité
-                                    </p>
-
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                                CA Encaissé (€ HT)
-                                            </label>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                value={newMemberForm.caEncaisse}
-                                                onChange={e => setNewMemberForm({ ...newMemberForm, caEncaisse: Number(e.target.value) })}
-                                                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                                Devis en Attente (€ HT)
-                                            </label>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                value={newMemberForm.devisEnAttente}
-                                                onChange={e => setNewMemberForm({ ...newMemberForm, devisEnAttente: Number(e.target.value) })}
-                                                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                                Devis créés
-                                            </label>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                value={newMemberForm.nbDevis}
-                                                onChange={e => setNewMemberForm({ ...newMemberForm, nbDevis: Number(e.target.value) })}
-                                                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                                Factures créées
-                                            </label>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                value={newMemberForm.nbFactures}
-                                                onChange={e => setNewMemberForm({ ...newMemberForm, nbFactures: Number(e.target.value) })}
-                                                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                                Chantiers gérés
-                                            </label>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                value={newMemberForm.nbChantiers}
-                                                onChange={e => setNewMemberForm({ ...newMemberForm, nbChantiers: Number(e.target.value) })}
-                                                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                                Clients sous gestion
-                                            </label>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                value={newMemberForm.nbClients}
-                                                onChange={e => setNewMemberForm({ ...newMemberForm, nbClients: Number(e.target.value) })}
-                                                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0E1524] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                            />
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="pt-4 flex items-center justify-end gap-2 border-t border-slate-200/80 dark:border-slate-800">
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsAddModalOpen(false)}
-                                        className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                                    >
-                                        Annuler
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        className="px-4 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all cursor-pointer"
-                                    >
-                                        Enregistrer
-                                    </button>
-                                </div>
-                            </form>
-                        </motion.div>
-                    </div>
-                )}
-            </AnimatePresence>
         </div>
     )
 }

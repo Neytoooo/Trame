@@ -2,7 +2,7 @@
 
 import React from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { AlertTriangle, ShieldAlert, Info, X, Loader2 } from 'lucide-react'
+import { AlertTriangle, ShieldAlert, Info, CheckCircle2, X, Loader2 } from 'lucide-react'
 
 export interface ConfirmModalProps {
     isOpen: boolean
@@ -12,7 +12,7 @@ export interface ConfirmModalProps {
     message: React.ReactNode
     confirmText?: string
     cancelText?: string
-    variant?: 'danger' | 'warning' | 'info'
+    variant?: 'danger' | 'warning' | 'info' | 'success'
     isProcessing?: boolean
 }
 
@@ -48,6 +48,11 @@ export default function ConfirmModal({
             icon: Info,
             bg: 'bg-indigo-500/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border-indigo-500/20',
             button: 'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-lg shadow-indigo-500/20 focus:ring-indigo-500'
+        },
+        success: {
+            icon: CheckCircle2,
+            bg: 'bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
+            button: 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white shadow-lg shadow-emerald-500/20 focus:ring-emerald-500'
         }
     }[variant]
 
@@ -71,17 +76,17 @@ export default function ConfirmModal({
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.95, y: 10 }}
                     transition={{ duration: 0.2, ease: 'easeOut' }}
-                    className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden p-6 z-10"
+                    className="relative w-full max-w-md bg-[#0B101B]/95 border border-white/15 rounded-3xl shadow-[0_25px_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl overflow-hidden p-6 z-10 before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/25 before:to-transparent"
                 >
                     {/* Bouton fermeture croix */}
                     {!isProcessing && (
                         <button
                             type="button"
                             onClick={onClose}
-                            className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-white/5 transition-colors"
+                            className="absolute top-5 right-5 flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-400 transition-all hover:bg-white/10 hover:text-white"
                             aria-label="Fermer"
                         >
-                            <X size={18} />
+                            <X size={16} />
                         </button>
                     )}
 

@@ -1,8 +1,11 @@
 'use server'
 
+import { getCurrentCompanyId } from '@/lib/company'
+
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
+import { updateMobileDevis } from '@/lib/mobileDevisStore'
 
 export async function createEmptyDevis(chantierId: string) {
     const supabase = await createClient()
@@ -41,20 +44,35 @@ export async function createEmptyDevis(chantierId: string) {
 
     const ref = `DEV-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`
 
-    // 1. Créer le devis brouillon
-    const { data, error } = await supabase
+    // 1. Créer le devis brouillon avec rattachement entreprise
+    const companyId = await getCurrentCompanyId(supabase)
+    const insertPayload: any = {
+        chantier_id: chantierId,
+        reference: ref,
+        name: `Devis ${ref}`,
+        status: 'brouillon',
+        total_ht: 0,
+        company_id: companyId,
+        created_by: profileId,
+        notes: 'Validité de l\'offre : 30 jours.\nAcompte de 30% à la commande.'
+    }
+
+    let { data, error } = await supabase
         .from('devis')
-        .insert({
-            chantier_id: chantierId,
-            reference: ref,
-            name: `Devis ${ref}`,
-            status: 'brouillon',
-            total_ht: 0,
-            created_by: profileId,
-            notes: 'Validité de l\'offre : 30 jours.\nAcompte de 30% à la commande.'
-        })
+        .insert(insertPayload)
         .select()
         .single()
+
+    if (error && (error.code === 'PGRST204' || error.message?.includes('company_id'))) {
+        const { company_id, ...fallbackPayload } = insertPayload
+        const retry = await supabase
+            .from('devis')
+            .insert(fallbackPayload)
+            .select()
+            .single()
+        data = retry.data
+        error = retry.error
+    }
 
     if (error) {
         console.error("Erreur création devis:", error)
@@ -155,6 +173,17 @@ export async function addLineFromArticle(devisId: string, articleId: string) {
 }
 
 export async function saveDevis(devisId: string, items: any[], devisData?: { name?: string, status?: string }) {
+    // Si c'est un devis mobile / local
+    if (devisId.startsWith('dev-mob-')) {
+        const ok = updateMobileDevis(devisId, items, devisData)
+        if (!ok) {
+            return { error: 'Erreur lors de la mise à jour du devis mobile' }
+        }
+        revalidatePath(`/dashboard/devis/${devisId}/edit`)
+        revalidatePath('/dashboard/devis')
+        return { success: true }
+    }
+
     const supabase = await createClient()
 
     // 0. Update devis metadata if provided

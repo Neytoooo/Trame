@@ -2,25 +2,39 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { createClient } from '@/utils/supabase/client'
-import { Search, Package, Hammer, Truck, Layers } from 'lucide-react'
+import { Search, Package, Hammer, Truck, Layers, Box, Edit, Trash2 } from 'lucide-react'
 import { usePersistentViewMode } from '@/hooks/usePersistentViewMode'
 import ViewToggle from '@/components/ui/ViewToggle'
 import TradeBadge from '@/components/ui/TradeBadge'
 import { DataTableShell, TABLE_STYLES } from '@/components/ui/DataTable'
 import { useRouter } from 'next/navigation'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
-import { fetchArticlesAction } from '@/app/actions/articles'
+import { fetchArticlesAction, deleteArticleAction } from '@/app/actions/articles'
+import { useConfirm } from '@/components/ui/ConfirmProvider'
+import ArticleModal from '@/components/dashboard/ArticleModal'
 
 interface ArticleListProps {
     initialArticles: any[]
 }
 
-const METIERS = ['TOUS', 'RAVALEMENT', 'ÉCHAFAUDAGE', 'PRÉPARATION', 'COUVERTURE', 'MENUISERIE']
+const METIERS = [
+    'TOUS',
+    'RAVALEMENT',
+    'ÉCHAFAUDAGE',
+    'PRÉPARATION',
+    'COUVERTURE',
+    'MENUISERIE',
+    'ÉLECTRICITÉ',
+    'PLOMBERIE',
+    'PEINTURE',
+]
 
 export default function ArticleList({ initialArticles }: ArticleListProps) {
     const router = useRouter()
+    const confirm = useConfirm()
     const [viewMode, setViewMode] = usePersistentViewMode('view-mode-articles', 'list')
     const [selectedMetier, setSelectedMetier] = useState('TOUS')
+    const [editingArticle, setEditingArticle] = useState<any | null>(null)
     const loadMoreRef = useRef<HTMLDivElement>(null)
 
     const {
@@ -101,12 +115,36 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
                     badgeClass:
                         'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-900/50',
                 }
-            default:
+            case 'fourniture':
                 return {
                     icon: <Package size={15} />,
                     badgeClass:
                         'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border-indigo-100 dark:border-indigo-900/50',
                 }
+            default:
+                return {
+                    icon: <Box size={15} />,
+                    badgeClass:
+                        'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+                }
+        }
+    }
+
+    const handleDelete = async (id: string) => {
+        const isConfirmed = await confirm({
+            title: 'Supprimer cet article ?',
+            message: "Cette action est irréversible. L'article sera retiré de la bibliothèque.",
+            confirmText: 'Oui, supprimer',
+            cancelText: 'Annuler',
+            variant: 'danger',
+        })
+        if (!isConfirmed) return
+
+        setArticles((prev) => prev.filter((a: any) => a.id !== id))
+        const res = await deleteArticleAction(id)
+        if (!res?.success) {
+            alert(res?.error || 'Erreur lors de la suppression')
+            router.refresh()
         }
     }
 
@@ -180,6 +218,7 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
                                     </th>
                                     <th className={`${TABLE_STYLES.th} text-right`}>TTC 20%</th>
                                     <th className={`${TABLE_STYLES.th} text-right`}>Déboursé</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Actions</th>
                                 </tr>
                             </thead>
                             <tbody className={TABLE_STYLES.tbody}>
@@ -201,7 +240,7 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
                                                         {cat.icon}
                                                     </div>
                                                     <div className="min-w-0">
-                                                        <p className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate max-w-[340px]">
+                                                        <p className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate max-w-[320px]">
                                                             {designation}
                                                         </p>
                                                         <div className="flex items-center gap-2 mt-0.5">
@@ -209,7 +248,7 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
                                                                 {article.reference || 'REF-N/A'}
                                                             </span>
                                                             {complement && (
-                                                                <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate max-w-[200px]">
+                                                                <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate max-w-[180px]">
                                                                     {complement}
                                                                 </span>
                                                             )}
@@ -236,6 +275,24 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
                                             </td>
                                             <td className={`${TABLE_STYLES.td} text-right font-mono text-xs text-slate-400 dark:text-slate-500 tabular-nums`}>
                                                 {fmtEur(costHT)}
+                                            </td>
+                                            <td className={`${TABLE_STYLES.td} text-right`}>
+                                                <div className="flex items-center justify-end gap-1">
+                                                    <button
+                                                        onClick={() => setEditingArticle(article)}
+                                                        className={`${TABLE_STYLES.actionBtn} text-slate-500 dark:text-slate-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-600 dark:hover:text-indigo-400`}
+                                                        title="Modifier l'article"
+                                                    >
+                                                        <Edit size={15} />
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleDelete(article.id)}
+                                                        className={`${TABLE_STYLES.actionBtn} text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600`}
+                                                        title="Supprimer l'article"
+                                                    >
+                                                        <Trash2 size={15} />
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
                                     )
@@ -282,25 +339,33 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
                                         </div>
                                     </div>
 
-                                    <div className="flex items-end justify-between pt-4 mt-4 border-t border-slate-100 dark:border-slate-800/80">
+                                    <div className="flex items-center justify-between pt-4 mt-4 border-t border-slate-100 dark:border-slate-800/80">
                                         <div>
-                                            <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                                                Déboursé
-                                            </span>
-                                            <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                                                {fmtEur(costHT)}
-                                            </span>
-                                        </div>
-                                        <div className="text-right">
-                                            <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                                                Prix Vente HT
-                                            </span>
                                             <span className="font-mono font-black text-base text-slate-900 dark:text-white">
                                                 {fmtEur(priceHT)}
                                             </span>
                                             <span className="text-xs text-slate-400 ml-1">
                                                 / {article.unit || 'u'}
                                             </span>
+                                            <span className="block text-[10px] font-mono text-slate-400 mt-0.5">
+                                                Déboursé : {fmtEur(costHT)}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                onClick={() => setEditingArticle(article)}
+                                                className={`${TABLE_STYLES.actionBtn} text-slate-500 dark:text-slate-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-600 dark:hover:text-indigo-400`}
+                                                title="Modifier"
+                                            >
+                                                <Edit size={15} />
+                                            </button>
+                                            <button
+                                                onClick={() => handleDelete(article.id)}
+                                                className={`${TABLE_STYLES.actionBtn} text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600`}
+                                                title="Supprimer"
+                                            >
+                                                <Trash2 size={15} />
+                                            </button>
                                         </div>
                                     </div>
                                 </div>
@@ -318,6 +383,15 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
                     </div>
                 )}
             </div>
+
+            {/* Modal de Modification d'Article */}
+            {editingArticle && (
+                <ArticleModal
+                    isOpen={!!editingArticle}
+                    onClose={() => setEditingArticle(null)}
+                    articleToEdit={editingArticle}
+                />
+            )}
         </div>
     )
 }
