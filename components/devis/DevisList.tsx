@@ -8,6 +8,7 @@ import FilterBar from '@/components/dashboard/FilterBar'
 import ViewToggle from '@/components/ui/ViewToggle'
 import { usePersistentViewMode } from '@/hooks/usePersistentViewMode'
 import StatusBadge from '@/components/ui/StatusBadge'
+import { DataTableShell, TABLE_STYLES } from '@/components/ui/DataTable'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import { fetchDevisAction } from '@/app/actions/devis'
 import UserAvatarBadge, { getAuthorInfo } from '@/components/ui/UserAvatarBadge'
@@ -226,95 +227,106 @@ export default function DevisList({ initialDevis, linkedDevisIds = [] }: { initi
             <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-6 space-y-4">
                 {/* Grid / List via viewMode */}
                 {viewMode === 'list' ? (
-                    // TABLE VIEW
-                    <div className="overflow-hidden rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#131B2A] shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none">
-                        <table className="w-full text-left text-sm text-slate-600 dark:text-slate-300">
-                            <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-[#0E1524] text-xs uppercase text-slate-500 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800">
-                            <tr>
-                                <th className="px-6 py-4 font-semibold">Référence</th>
-                                <th className="px-6 py-4 font-semibold">Client</th>
-                                <th className="px-6 py-4 font-semibold">Chantier</th>
-                                <th className="px-6 py-4 font-semibold">Créé par</th>
-                                <th className="px-6 py-4 font-semibold">Date de création</th>
-                                <th className="px-6 py-4 font-semibold text-right">Montant TTC</th>
-                                <th className="px-6 py-4 font-semibold text-right">Statut</th>
-                                <th className="px-6 py-4 font-semibold text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                            {filteredDevis.map((devis) => (
-                                <tr key={devis.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-[#162032]">
-                                    <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">
-                                        <div className="flex items-center gap-2">
-                                            <FileText size={15} className="text-indigo-600 dark:text-indigo-400" />
-                                            <span className="font-mono text-xs text-slate-700 dark:text-slate-300">{devis.reference}</span>
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4 text-slate-800 dark:text-slate-200 font-medium hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
-                                        {devis.chantiers?.clients?.name || 'Inconnu'}
-                                    </td>
-                                    <td className="px-6 py-4 text-slate-500 dark:text-slate-400">
-                                        {devis.chantiers?.name || '-'}
-                                    </td>
-                                    <td className="px-6 py-4">
-                                        <div className="flex items-center gap-2">
-                                            <UserAvatarBadge createdById={devis.created_by} createdAt={devis.created_at} size="sm" />
-                                            <span className="text-xs font-medium text-slate-700 dark:text-slate-300 hidden xl:inline">
-                                                {getAuthorInfo(devis.created_by).name}
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs">
-                                        {new Date(devis.created_at).toLocaleDateString()}
-                                    </td>
-                                    <td className="px-6 py-4 text-right font-black text-slate-900 dark:text-white">
-                                        {devis.total_ttc ? `${Number(devis.total_ttc).toFixed(2)} €` : (devis.total_ht ? `${(Number(devis.total_ht) * 1.2).toFixed(2)} €` : '-')}
-                                    </td>
-                                    <td className="px-6 py-4 text-right">
-                                        <div className="flex items-center justify-end gap-2">
-                                            {linkedIdsSet.has(devis.id) && <StatusBadge status="automatise" />}
-                                            <StatusBadge status={devis.status || 'brouillon'} />
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4 text-right">
-                                        <div className="flex items-center justify-end gap-2">
-                                            <button
-                                                onClick={() => handleOpenPdfModal(devis)}
-                                                className="p-2 rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-all border border-transparent"
-                                                title="Exporter PDF (personnaliser colonnes)"
-                                            >
-                                                <Printer size={15} />
-                                            </button>
-                                            {devis.status !== 'brouillon' && (
-                                                <button
-                                                    onClick={() => handleConvertToFacture(devis.id)}
-                                                    className="p-2 rounded-xl text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-all border border-transparent hover:border-indigo-100 dark:hover:border-indigo-800"
-                                                    title="Transformer en facture"
-                                                >
-                                                    <FileText size={15} className="rotate-180" />
-                                                </button>
-                                            )}
-                                            <Link
-                                                href={`/dashboard/devis/${devis.id}/edit`}
-                                                className="p-2 rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-all border border-transparent"
-                                                title="Ouvrir"
-                                            >
-                                                <Edit size={15} />
-                                            </Link>
-                                            <button
-                                                onClick={() => handleDelete(devis.id)}
-                                                className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 transition-all border border-transparent"
-                                                title="Supprimer"
-                                            >
-                                                <Trash2 size={15} />
-                                            </button>
-                                        </div>
-                                    </td>
+                    // TABLE VIEW (Unified KOTA DataTable)
+                    <DataTableShell>
+                        <table className={TABLE_STYLES.table}>
+                            <thead className={TABLE_STYLES.thead}>
+                                <tr>
+                                    <th className={TABLE_STYLES.th}>Devis & Référence</th>
+                                    <th className={TABLE_STYLES.th}>Client</th>
+                                    <th className={TABLE_STYLES.th}>Chantier</th>
+                                    <th className={TABLE_STYLES.th}>Créé par</th>
+                                    <th className={TABLE_STYLES.th}>Date</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Montant TTC</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Statut</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Actions</th>
                                 </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
+                            </thead>
+                            <tbody className={TABLE_STYLES.tbody}>
+                                {filteredDevis.map((devis) => (
+                                    <tr key={devis.id} className={TABLE_STYLES.tr}>
+                                        <td className={TABLE_STYLES.td}>
+                                            <Link href={`/dashboard/devis/${devis.id}/edit`} className="flex items-center gap-3">
+                                                <div className={`${TABLE_STYLES.iconBadge} bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border-indigo-100 dark:border-indigo-900/50`}>
+                                                    <FileText size={16} />
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <p className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate max-w-[210px]">
+                                                        {devis.name || devis.reference || 'Sans titre'}
+                                                    </p>
+                                                    {devis.reference && (
+                                                        <span className={`${TABLE_STYLES.refPill} mt-0.5`}>{devis.reference}</span>
+                                                    )}
+                                                </div>
+                                            </Link>
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} font-semibold text-slate-800 dark:text-slate-200`}>
+                                            {devis.chantiers?.clients?.name || 'Inconnu'}
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-slate-500 dark:text-slate-400`}>
+                                            <span className="truncate block max-w-[180px]">{devis.chantiers?.name || '—'}</span>
+                                        </td>
+                                        <td className={TABLE_STYLES.td}>
+                                            <div className="flex items-center gap-2">
+                                                <UserAvatarBadge createdById={devis.created_by} createdAt={devis.created_at} size="sm" />
+                                                <span className="text-xs font-medium text-slate-700 dark:text-slate-300 hidden xl:inline">
+                                                    {getAuthorInfo(devis.created_by).name}
+                                                </span>
+                                            </div>
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-xs font-mono text-slate-500 dark:text-slate-400`}>
+                                            {new Date(devis.created_at).toLocaleDateString('fr-FR')}
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-right`}>
+                                            <span className={TABLE_STYLES.amount}>
+                                                {devis.total_ttc ? `${Number(devis.total_ttc).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : (devis.total_ht ? `${(Number(devis.total_ht) * 1.2).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : '—')}
+                                            </span>
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-right`}>
+                                            <div className="flex items-center justify-end gap-1.5">
+                                                {linkedIdsSet.has(devis.id) && <StatusBadge status="automatise" />}
+                                                <StatusBadge status={devis.status || 'brouillon'} />
+                                            </div>
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-right`}>
+                                            <div className="flex items-center justify-end gap-1">
+                                                <button
+                                                    onClick={() => handleOpenPdfModal(devis)}
+                                                    className={`${TABLE_STYLES.actionBtn} text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white`}
+                                                    title="Exporter PDF (personnaliser colonnes)"
+                                                >
+                                                    <Printer size={15} />
+                                                </button>
+                                                {devis.status !== 'brouillon' && (
+                                                    <button
+                                                        onClick={() => handleConvertToFacture(devis.id)}
+                                                        className={`${TABLE_STYLES.actionBtn} text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40`}
+                                                        title="Transformer en facture"
+                                                    >
+                                                        <FileText size={15} className="rotate-180" />
+                                                    </button>
+                                                )}
+                                                <Link
+                                                    href={`/dashboard/devis/${devis.id}/edit`}
+                                                    className={`${TABLE_STYLES.actionBtn} text-slate-500 dark:text-slate-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-600 dark:hover:text-indigo-400`}
+                                                    title="Ouvrir"
+                                                >
+                                                    <Edit size={15} />
+                                                </Link>
+                                                <button
+                                                    onClick={() => handleDelete(devis.id)}
+                                                    className={`${TABLE_STYLES.actionBtn} text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600`}
+                                                    title="Supprimer"
+                                                >
+                                                    <Trash2 size={15} />
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </DataTableShell>
             ) : (
                 // GRID VIEW
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

@@ -43,6 +43,7 @@ import {
     removeAuthorizedUserAction
 } from '@/app/actions/users'
 import PillButton from '@/components/ui/PillButton'
+import { TABLE_STYLES } from '@/components/ui/DataTable'
 import { useConfirm } from '@/components/ui/ConfirmProvider'
 
 const CREATE_USERS_SQL = `-- 1. TABLE DES UTILISATEURS AUTORISÉS (WHITELIST)
@@ -474,17 +475,18 @@ export default function UsersManagementClient({
             {/* ========================================================================= */}
             {/* 2. MAIN USERS TABLE */}
             {/* ========================================================================= */}
-            <div className="flex-1 min-h-0 bg-white dark:bg-[#131B2A] border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden flex flex-col">
+            <div className={`flex-1 min-h-0 flex flex-col ${TABLE_STYLES.shell}`}>
+                <div className={TABLE_STYLES.accentLine} />
                 <div className="flex-1 overflow-auto">
                     <table className="w-full text-left border-collapse">
-                        <thead className="sticky top-0 z-10 bg-slate-50/90 dark:bg-[#0F1623]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                        <thead className={TABLE_STYLES.thead}>
                             <tr>
-                                <th className="py-3 px-4">Collaborateur</th>
-                                <th className="py-3 px-4">Rôle BTP</th>
-                                <th className="py-3 px-4">Statut d'accès</th>
-                                <th className="py-3 px-4">Date d'invitation</th>
-                                <th className="py-3 px-4">Dernière connexion</th>
-                                <th className="py-3 px-4 text-right">Actions</th>
+                                <th className={TABLE_STYLES.th}>Collaborateur</th>
+                                <th className={TABLE_STYLES.th}>Rôle BTP</th>
+                                <th className={TABLE_STYLES.th}>Statut d'accès</th>
+                                <th className={TABLE_STYLES.th}>Date d'invitation</th>
+                                <th className={TABLE_STYLES.th}>Dernière connexion</th>
+                                <th className={`${TABLE_STYLES.th} text-right`}>Actions</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
@@ -510,7 +512,7 @@ export default function UsersManagementClient({
                                     return (
                                         <tr
                                             key={user.id}
-                                            className="hover:bg-slate-50/80 dark:hover:bg-[#1A2438]/60 transition-colors group"
+                                            className={TABLE_STYLES.tr}
                                         >
                                             {/* Collaborateur */}
                                             <td className="py-3 px-4">

@@ -20,6 +20,7 @@ import {
     SlidersHorizontal,
     LayoutGrid,
     Table as TableIcon,
+    Network,
     Wallet,
     Calendar,
     ArrowUpRight,
@@ -28,6 +29,8 @@ import {
 import { TeamMember, CompanyTotals, computeCompanyTotals } from '@/lib/teamData'
 import StatusBadge from '@/components/ui/StatusBadge'
 import PillButton from '@/components/ui/PillButton'
+import OrgChart3D from './OrgChart3D'
+import { DataTableShell, TABLE_STYLES } from '@/components/ui/DataTable'
 
 interface TeamPerformanceClientProps {
     initialMembers: TeamMember[]
@@ -35,7 +38,7 @@ interface TeamPerformanceClientProps {
 }
 
 type SortOption = 'ca' | 'devis_attente' | 'conversion' | 'chantiers' | 'clients' | 'nb_devis' | 'nb_factures'
-type ViewMode = 'cards' | 'table'
+type ViewMode = 'cards' | 'table' | 'org3d'
 
 export default function TeamPerformanceClient({
     initialMembers,
@@ -242,6 +245,18 @@ export default function TeamPerformanceClient({
                                 <TableIcon size={14} />
                                 <span className="hidden sm:inline">Tableau</span>
                             </button>
+                            <button
+                                onClick={() => setViewMode('org3d')}
+                                title="Organigramme 3D"
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                                    viewMode === 'org3d'
+                                        ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-xs font-semibold'
+                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                }`}
+                            >
+                                <Network size={14} />
+                                <span className="hidden sm:inline">Organigramme 3D</span>
+                            </button>
                         </div>
 
                         {/* Add collaborator button */}
@@ -433,7 +448,12 @@ export default function TeamPerformanceClient({
                 {/* -------------------------------------------------------------
                     VIEW: CARDS OR MASTER TABLE
                    ------------------------------------------------------------- */}
-                {viewMode === 'cards' ? (
+                {viewMode === 'org3d' ? (
+                    <OrgChart3D
+                        members={filteredAndSortedMembers}
+                        onSelectMember={setSelectedMember}
+                    />
+                ) : viewMode === 'cards' ? (
                     <div className="space-y-3">
                         <div className="flex items-center justify-between">
                             <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
@@ -561,21 +581,20 @@ export default function TeamPerformanceClient({
                     /* -------------------------------------------------------------
                        MASTER TABLE VIEW (Corporate Data Table)
                        ------------------------------------------------------------- */
-                    <div className="bg-white dark:bg-[#131B2A] border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs border-collapse">
-                                <thead>
-                                    <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/75 dark:bg-[#0E1524]/60 text-slate-500 dark:text-slate-400 font-semibold uppercase text-[10px] tracking-wider">
-                                        <th className="py-3 px-4">Collaborateur</th>
-                                        <th className="py-3 px-4">Statut</th>
-                                        <th className="py-3 px-4 text-right">CA Encaissé</th>
-                                        <th className="py-3 px-4 text-right">Devis en Attente</th>
-                                        <th className="py-3 px-3 text-center">Devis</th>
-                                        <th className="py-3 px-3 text-center">Factures</th>
-                                        <th className="py-3 px-3 text-center">Transformation</th>
-                                        <th className="py-3 px-3 text-center">Chantiers</th>
-                                        <th className="py-3 px-3 text-center">Clients</th>
-                                        <th className="py-3 px-4 text-center">Action</th>
+                    <DataTableShell>
+                        <table className={TABLE_STYLES.table}>
+                            <thead className={TABLE_STYLES.thead}>
+                                <tr>
+                                    <th className={TABLE_STYLES.th}>Collaborateur</th>
+                                    <th className={TABLE_STYLES.th}>Statut</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>CA Encaissé</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Devis en Attente</th>
+                                    <th className={`${TABLE_STYLES.th} text-center`}>Devis</th>
+                                    <th className={`${TABLE_STYLES.th} text-center`}>Factures</th>
+                                    <th className={`${TABLE_STYLES.th} text-center`}>Transformation</th>
+                                    <th className={`${TABLE_STYLES.th} text-center`}>Chantiers</th>
+                                    <th className={`${TABLE_STYLES.th} text-center`}>Clients</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -584,7 +603,7 @@ export default function TeamPerformanceClient({
                                             <tr
                                                 key={member.id}
                                                 onClick={() => setSelectedMember(member)}
-                                                className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
+                                                className={`${TABLE_STYLES.tr} cursor-pointer`}
                                             >
                                                 {/* Identity */}
                                                 <td className="py-3 px-4">
@@ -668,9 +687,8 @@ export default function TeamPerformanceClient({
                                         )
                                     })}
                                 </tbody>
-                            </table>
-                        </div>
-                    </div>
+                        </table>
+                    </DataTableShell>
                 )}
 
                 {/* -------------------------------------------------------------

@@ -785,10 +785,35 @@ export const generateCustomDevisPDF = async (
     doc.setTextColor(...primaryNavy)
     doc.text("BON POUR ACCORD & COMMANDE", 18, summaryY + 7)
 
-    doc.setFont('helvetica', 'normal')
-    doc.setFontSize(7.5)
-    doc.setTextColor(...slateMuted)
-    doc.text("Mention manuscrite 'Bon pour accord' + Date et Signature :", 18, summaryY + 12)
+    const sig = devis.signature
+    if (sig && sig.status === 'signed') {
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(7.5)
+        doc.setTextColor(16, 149, 93)
+        const signedDate = sig.signed_at ? new Date(sig.signed_at).toLocaleString('fr-FR') : ''
+        doc.text(`SIGNE ELECTRONIQUEMENT par ${sig.signer_name || 'Client'}`, 18, summaryY + 12)
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(6.5)
+        doc.setTextColor(...slateMuted)
+        const proofLine = [
+            signedDate ? `Le ${signedDate}` : null,
+            sig.otp_verified ? 'OTP verifie' : null,
+            sig.document_hash ? `SHA-256: ${String(sig.document_hash).slice(0, 14)}...` : null
+        ].filter(Boolean).join('  |  ')
+        doc.text(proofLine, 18, summaryY + 16)
+        if (sig.signature_image && typeof sig.signature_image === 'string' && sig.signature_image.startsWith('data:image/png')) {
+            try {
+                doc.addImage(sig.signature_image, 'PNG', 18, summaryY + 18, 46, 17)
+            } catch (err) {
+                console.warn('Erreur ajout image signature PDF:', err)
+            }
+        }
+    } else {
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(7.5)
+        doc.setTextColor(...slateMuted)
+        doc.text("Mention manuscrite 'Bon pour accord' + Date et Signature :", 18, summaryY + 12)
+    }
 
     // Cadre Totaux financiers (Droite) - Masqué si showTotals est désactivé
     if (showFinancialTotals) {

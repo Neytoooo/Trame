@@ -16,7 +16,7 @@ export default async function EditDevisPage({ params }: { params: Promise<{ id: 
       chantiers (
         id,
         name,
-        clients ( id, name, address_line1, city, zip_code )
+        clients ( id, name, email, billing_email, address_line1, city, zip_code )
       )
     `)
         .eq('id', id)
@@ -78,6 +78,21 @@ export default async function EditDevisPage({ params }: { params: Promise<{ id: 
         .select('id, name, category, price_ht, unit') // On prend juste ce qu'il faut
         .order('name')
 
+    // 3.5 Signature ?lectronique (tol?rant si migration SQL pas encore ex?cut?e)
+    let initialSignature = null
+    try {
+        const { data: sigData } = await supabase
+            .from('devis_signatures')
+            .select('*')
+            .eq('devis_id', id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        if (sigData) initialSignature = sigData
+    } catch {
+        initialSignature = null
+    }
+
     const client = devis.chantiers?.clients
 
     // Déballage des métadonnées BTP
@@ -135,6 +150,7 @@ export default async function EditDevisPage({ params }: { params: Promise<{ id: 
                     dateEmission={devis.date_emission}
                     chantierName={devis.chantiers.name}
                     client={client}
+                    initialSignature={initialSignature}
                 />
             </div>
 

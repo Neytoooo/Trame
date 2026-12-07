@@ -1,107 +1,216 @@
 'use client'
 
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import {
+    ReactFlow,
+    ReactFlowProvider,
+    Background,
+    BackgroundVariant,
+    Controls,
+    MiniMap,
+    MarkerType,
+    useReactFlow,
+    type Node as RFNode,
+    type Edge as RFEdge,
+    type Connection,
+    type OnNodesChange,
+    type OnEdgesChange,
+    type Viewport,
+} from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import { useTheme } from 'next-themes'
+import {
+    Plus,
+    LayoutGrid,
+    Undo2,
+    Redo2,
+    Save,
+    FolderOpen,
+    Terminal,
+    Share2,
+    RefreshCw,
+    Maximize2,
+    AlertCircle,
+    CheckCircle2,
+    Info,
+    Loader2,
+    ArrowDownUp,
+    ArrowLeftRight,
+} from 'lucide-react'
 import { createClient } from '@/utils/supabase/client'
-import DraggableNode, { Node } from './DraggableNode'
-import GraphEdge, { Edge } from './GraphEdge'
+import {
+    checkWorkflowIntegrity,
+    confirmMaterialOrder,
+    resetNodeExecution,
+} from '@/app/actions/workflowEngine'
+import { useRealtimeGraph } from '@/hooks/useRealtimeGraph'
+import WorkflowNodeCard, { type FlowNodeData } from './WorkflowNodeCard'
+import WorkflowEdgeComponent, { type WorkflowEdgeData } from './WorkflowEdge'
+import CollaborativeCursors from './CollaborativeCursors'
 import NodeSelectionModal from './NodeSelectionModal'
 import NodeDataModal from './NodeDataModal'
 import LogsModal from './LogsModal'
-import GraphOverlay from './GraphOverlay'
-import GraphToolbar from './GraphToolbar'
-import GraphBackground from './GraphBackground'
 import SaveTemplateModal from './SaveTemplateModal'
 import TemplateListModal from './TemplateListModal'
 import NewNodeQuoteModal from './NewNodeQuoteModal'
-import CollaborativeCursors from './CollaborativeCursors'
-import { useRealtimeGraph } from '@/hooks/useRealtimeGraph'
-import { useConfirm } from '@/components/ui/ConfirmProvider'
+import ShareTrackingModal from './ShareTrackingModal'
+import {
+    getActionMeta,
+    type ActionType,
+    type WorkflowEdge,
+    type WorkflowNode,
+    type WorkflowNodeData,
+} from '@/lib/workflow/types'
+import {
+    computeAutoLayout,
+    getEdgeBranch,
+    wouldCreateCycle,
+} from '@/lib/workflow/graphUtils'
 
-export default function SuiviGraph({ chantierId, user }: { chantierId: string, user: any }) {
-    const confirm = useConfirm()
-    // Stable Supabase client instance across renders
+const nodeTypes = {
+    workflowNode: WorkflowNodeCard,
+}
+
+const edgeTypes = {
+    workflowEdge: WorkflowEdgeComponent,
+}
+
+type ToastState = {
+    type: 'success' | 'error' | 'info'
+    message: string
+} | null
+
+type HistorySnapshot = {
+    nodes: WorkflowNode[]
+    edges: WorkflowEdge[]
+}
+
+function SuiviGraphCanvas({ chantierId, user }: { chantierId: string; user: any }) {
     const supabase = useMemo(() => createClient(), [])
-    const containerRef = useRef<HTMLDivElement>(null)
-    const [nodes, setNodes] = useState<Node[]>([])
-    const [edges, setEdges] = useState<Edge[]>([])
+    const { resolvedTheme } = useTheme()
+    const { fitView, screenToFlowPosition, getViewport } = useReactFlow()
+    const wrapperRef = useRef<HTMLDivElement>(null)
+
+    const [dbNodes, setDbNodes] = useState<WorkflowNode[]>([])
+    const [flowNodes, setFlowNodes] = useState<RFNode[]>([])
+    const [dbEdges, setDbEdges] = useState<WorkflowEdge[]>([])
+    const draggingNodeIdRef = useRef<string | null>(null)
+    const runEngineSyncRef = useRef<((silent?: boolean) => Promise<void>) | null>(null)
+    const [devisList, setDevisList] = useState<any[]>([])
+    const [facturesList, setFacturesList] = useState<any[]>([])
+    const [shareEnabled, setShareEnabled] = useState(false)
+    const [shareToken, setShareToken] = useState<string | null>(null)
     const [loading, setLoading] = useState(true)
+    const [syncing, setSyncing] = useState(false)
+    const [processingNodeId, setProcessingNodeId] = useState<string | null>(null)
+    const [layoutDir, setLayoutDir] = useState<'LR' | 'TB'>('LR')
+    const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
+    const [toast, setToast] = useState<ToastState>(null)
+    const [selectedIds, setSelectedIds] = useState<{ nodes: string[]; edges: string[] }>({
+        nodes: [],
+        edges: [],
+    })
 
-    // Real-Time Hook
-    const { cursors, presentUsers, remoteNodePositions, emitCursorMove, emitNodeDrag } = useRealtimeGraph(chantierId, user)
-
-    // Local Drag State (Ephemeral, prevents thrashing main state)
-    const [draggingNode, setDraggingNode] = useState<{ id: string, x: number, y: number } | null>(null)
-    const draggingNodeRef = useRef<{ id: string, x: number, y: number } | null>(null)
-    draggingNodeRef.current = draggingNode
-
-    // Helper: Get display position (merged local drag + remote drag + committed state)
-    const getNodePosition = (node: Node) => {
-        // 1. Local Drag (Highest Priority for current user)
-        if (draggingNode && draggingNode.id === node.id) {
-            return { x: draggingNode.x, y: draggingNode.y }
-        }
-        // 2. Remote Drag (Broadcasted from others)
-        const remote = remoteNodePositions[node.id]
-        if (remote) return remote
-
-        // 3. Committed State (DB)
-        return { x: node.position_x, y: node.position_y }
-    }
-
-    // Derived state for Edges: They need the "Visible" positions to update in realtime
-    const visibleNodes = useMemo(() => {
-        return nodes.map(node => {
-            const pos = getNodePosition(node)
-            return { ...node, position_x: pos.x, position_y: pos.y }
-        })
-    }, [nodes, draggingNode, remoteNodePositions])
-
-    // Data Modal State
-    const [dataModalNode, setDataModalNode] = useState<Node | null>(null)
+    // Modals
+    const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+    const [dataModalNode, setDataModalNode] = useState<WorkflowNode | null>(null)
     const [isLogsOpen, setIsLogsOpen] = useState(false)
     const [isSaveTemplateOpen, setIsSaveTemplateOpen] = useState(false)
     const [isLoadTemplateOpen, setIsLoadTemplateOpen] = useState(false)
+    const [isShareOpen, setIsShareOpen] = useState(false)
+    const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false)
+    const [confirmResetPlay, setConfirmResetPlay] = useState<WorkflowNode | null>(null)
 
-    // Connection State
-    const [connectingNodeId, setConnectingNodeId] = useState<string | null>(null)
-    const [mousePos, setMousePos] = useState({ x: 0, y: 0 })
+    // Undo / Redo stacks
+    const [past, setPast] = useState<HistorySnapshot[]>([])
+    const [future, setFuture] = useState<HistorySnapshot[]>([])
+    const dragStartSnapshotRef = useRef<HistorySnapshot | null>(null)
 
-    // Delete Mode State
-    const [isDeleteMode, setIsDeleteMode] = useState(false)
+    const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
+        setToast({ type, message })
+    }, [])
 
-    // Link Mode State
-    const [isLinkMode, setIsLinkMode] = useState(false)
-    const [linkSourceId, setLinkSourceId] = useState<string | null>(null)
-
-    // Modal State
-    const [isModalOpen, setIsModalOpen] = useState(false)
-
-    // Panning State
-    const [viewPos, setViewPos] = useState({ x: 0, y: 0 })
-    const [isPanning, setIsPanning] = useState(false)
-    const lastPanPos = useRef({ x: 0, y: 0 })
-    const panRafRef = useRef<number | null>(null)
-
-    // Data Fetching (Runs only when chantierId changes)
     useEffect(() => {
-        let isMounted = true
-        const fetchData = async () => {
-            const [nodesRes, edgesRes] = await Promise.all([
+        if (!toast) return
+        const t = setTimeout(() => setToast(null), 3800)
+        return () => clearTimeout(t)
+    }, [toast])
+
+    const pushHistory = useCallback((snapshotNodes: WorkflowNode[], snapshotEdges: WorkflowEdge[]) => {
+        setPast((prev) => [...prev.slice(-24), { nodes: snapshotNodes, edges: snapshotEdges }])
+        setFuture([])
+    }, [])
+
+    // Full data fetcher (nodes, edges, devis, factures, share state)
+    const fetchAllData = useCallback(
+        async (shouldFit = false) => {
+            const [nodesRes, edgesRes, devisRes, facturesRes, chantierRes] = await Promise.all([
                 supabase.from('chantier_nodes').select('*').eq('chantier_id', chantierId),
-                supabase.from('chantier_edges').select('*').eq('chantier_id', chantierId)
+                supabase.from('chantier_edges').select('*').eq('chantier_id', chantierId),
+                supabase
+                    .from('devis')
+                    .select('id, reference, name, status, total_ht')
+                    .eq('chantier_id', chantierId)
+                    .order('created_at', { ascending: false }),
+                supabase
+                    .from('factures')
+                    .select('id, reference, type, status, total_ttc')
+                    .eq('chantier_id', chantierId)
+                    .is('deleted_at', null)
+                    .order('date_emission', { ascending: false }),
+                supabase.from('chantiers').select('*').eq('id', chantierId).maybeSingle(),
             ])
 
-            if (isMounted) {
-                if (nodesRes.data) setNodes(nodesRes.data as unknown as Node[])
-                if (edgesRes.data) setEdges(edgesRes.data)
-                setLoading(false)
-            }
-        }
-        fetchData()
-        return () => { isMounted = false }
-    }, [chantierId, supabase])
+            const fetchedNodes = (nodesRes.data || []) as WorkflowNode[]
+            const fetchedEdges = (edgesRes.data || []) as WorkflowEdge[]
 
-    // Subscription Realtime (DB Changes only - Cursors/Nodes handled by hook)
+            setDbNodes(fetchedNodes)
+            setDbEdges(fetchedEdges)
+            setDevisList(
+                (devisRes.data || []).map((d: any) => ({
+                    ...d,
+                    total_ttc: Number(d.total_ht || 0) * 1.2,
+                }))
+            )
+            setFacturesList(facturesRes.data || [])
+
+            const playNode = fetchedNodes.find((n) => n.action_type === 'play')
+            const ch: any = chantierRes.data
+            setShareEnabled(
+                Boolean(ch?.share_enabled ?? playNode?.data?.client_share_enabled ?? false)
+            )
+            setShareToken(ch?.share_token || playNode?.data?.client_share_token || null)
+
+            setLoading(false)
+            if (shouldFit && fetchedNodes.length > 0) {
+                setTimeout(() => {
+                    fitView({ padding: 0.2, duration: 400 })
+                }, 60)
+            }
+        },
+        [chantierId, supabase, fitView]
+    )
+
+    // Real-Time Hook (presence, cursors, live drag, reload broadcast)
+    const {
+        cursors,
+        presentUsers,
+        remoteNodePositions,
+        emitCursorMove,
+        emitNodeDrag,
+        emitNodeDragEnd,
+        emitGraphReload,
+        clearRemoteNodePosition,
+    } = useRealtimeGraph(chantierId, user, () => {
+        fetchAllData(true)
+        showToast('info', 'Graphe mis à jour par un collaborateur.')
+    })
+
+    useEffect(() => {
+        fetchAllData(true)
+    }, [fetchAllData])
+
+    // Realtime DB Subscription (nodes + edges)
     useEffect(() => {
         const channel = supabase
             .channel(`realtime_chantier_db_${chantierId}`)
@@ -111,30 +220,37 @@ export default function SuiviGraph({ chantierId, user }: { chantierId: string, u
                     event: '*',
                     schema: 'public',
                     table: 'chantier_nodes',
-                    filter: `chantier_id=eq.${chantierId}`
+                    filter: `chantier_id=eq.${chantierId}`,
                 },
                 (payload) => {
                     if (payload.eventType === 'INSERT') {
-                        setNodes((prev) => {
-                            if (prev.find(n => n.id === payload.new.id)) return prev
-                            return [...prev, payload.new as Node]
-                        })
+                        const inserted = payload.new as WorkflowNode
+                        setDbNodes((prev) =>
+                            prev.some((n) => n.id === inserted.id) ? prev : [...prev, inserted]
+                        )
                     } else if (payload.eventType === 'UPDATE') {
-                        setNodes((prev) => prev.map((n) => {
-                            if (n.id !== payload.new.id) return n
-                            // Prevent snap-back: if currently dragging this node locally, preserve current coords
-                            const isCurrentlyDragging = draggingNodeRef.current && draggingNodeRef.current.id === n.id
-                            if (isCurrentlyDragging) {
-                                return {
-                                    ...(payload.new as Node),
-                                    position_x: n.position_x,
-                                    position_y: n.position_y
-                                }
-                            }
-                            return payload.new as Node
-                        }))
+                        const updated = payload.new as WorkflowNode
+                        const prevStatus = (payload.old as any)?.status
+                        clearRemoteNodePosition(updated.id)
+                        setDbNodes((prev) =>
+                            prev.map((n) => (n.id === updated.id ? updated : n))
+                        )
+                        // Auto-cascade downstream nodes live when a quote node is signed externally
+                        if (
+                            updated.action_type === 'quote' &&
+                            updated.status === 'done' &&
+                            prevStatus !== 'done'
+                        ) {
+                            setTimeout(() => {
+                                runEngineSyncRef.current?.(false)
+                            }, 250)
+                        }
                     } else if (payload.eventType === 'DELETE') {
-                        setNodes((prev) => prev.filter((n) => n.id !== payload.old.id))
+                        const oldId = (payload.old as any)?.id
+                        if (oldId) {
+                            clearRemoteNodePosition(oldId)
+                            setDbNodes((prev) => prev.filter((n) => n.id !== oldId))
+                        }
                     }
                 }
             )
@@ -144,16 +260,19 @@ export default function SuiviGraph({ chantierId, user }: { chantierId: string, u
                     event: '*',
                     schema: 'public',
                     table: 'chantier_edges',
-                    filter: `chantier_id=eq.${chantierId}`
+                    filter: `chantier_id=eq.${chantierId}`,
                 },
                 (payload) => {
                     if (payload.eventType === 'INSERT') {
-                        setEdges((prev) => {
-                            if (prev.find(e => e.id === payload.new.id)) return prev
-                            return [...prev, payload.new as Edge]
-                        })
+                        const inserted = payload.new as WorkflowEdge
+                        setDbEdges((prev) =>
+                            prev.some((e) => e.id === inserted.id) ? prev : [...prev, inserted]
+                        )
                     } else if (payload.eventType === 'DELETE') {
-                        setEdges((prev) => prev.filter((e) => e.id !== payload.old.id))
+                        const oldId = (payload.old as any)?.id
+                        if (oldId) {
+                            setDbEdges((prev) => prev.filter((e) => e.id !== oldId))
+                        }
                     }
                 }
             )
@@ -162,565 +281,1131 @@ export default function SuiviGraph({ chantierId, user }: { chantierId: string, u
         return () => {
             supabase.removeChannel(channel)
         }
-    }, [chantierId, supabase])
+    }, [chantierId, supabase, clearRemoteNodePosition])
 
-    // Update Node Position (State Only - Realtime)
-    const handleNodeDrag = (id: string, x: number, y: number) => {
-        // Use ephemeral state for smooth updates
-        setDraggingNode({ id, x, y })
-        // Broadcast drag
-        emitNodeDrag(id, x, y)
-    }
+    // Run workflow engine & refresh state
+    const runEngineSync = useCallback(
+        async (silent = false) => {
+            setSyncing(true)
+            const res = await checkWorkflowIntegrity(chantierId)
+            await fetchAllData(false)
+            setSyncing(false)
+            if (!silent) {
+                if (res.success) {
+                    const count = res.updates?.length || 0
+                    showToast(
+                        'success',
+                        count > 0
+                            ? `Moteur synchronisé : ${count} étape(s) mise(s) à jour.`
+                            : 'Workflow à jour (état stable).'
+                    )
+                } else {
+                    showToast('error', res.error || 'Erreur moteur de workflow')
+                }
+            }
+        },
+        [chantierId, fetchAllData, showToast]
+    )
+    runEngineSyncRef.current = runEngineSync
 
-    // Save Node Position (DB - On Drag End)
-    // IMPORTANT: x and y here are relative to the Container (which is moved by viewPos)
-    // Framer motion drag returns position relative to parent.
-    // If parent is the panned layer, then x,y should be correct relative to that layer's origin.
-    const handleNodeDragEnd = async (id: string, x: number, y: number) => {
-        // Clear ephemeral state
-        setDraggingNode(null)
+    // Create Node
+    const createNode = useCallback(
+        async (actionType: ActionType, label: string, customData: WorkflowNodeData = {}) => {
+            pushHistory(dbNodes, dbEdges)
+            const meta = getActionMeta(actionType)
 
-        // Commit state locally
-        setNodes(prev => prev.map(n => n.id === id ? { ...n, position_x: x, position_y: y } : n))
+            // Place new node cleanly to the right of rightmost node or at viewport center
+            let posX = 120
+            let posY = 180
+            if (dbNodes.length > 0) {
+                const maxX = Math.max(...dbNodes.map((n) => Number(n.position_x) || 0))
+                const rightmost = dbNodes.find((n) => Number(n.position_x) === maxX)
+                posX = Math.round(maxX + 330)
+                posY = Math.round(Number(rightmost?.position_y) || 180)
+            }
 
-        // Commit to DB
-        await supabase.from('chantier_nodes').update({ position_x: x, position_y: y }).eq('id', id)
-    }
+            const defaultData: WorkflowNodeData = {
+                client_visible: meta.defaultClientVisible,
+                ...(actionType === 'condition'
+                    ? {
+                          condition_field: 'devis_total_ttc',
+                          condition_operator: '>',
+                          condition_value: 5000,
+                          branches: {},
+                      }
+                    : {}),
+                ...(actionType === 'delay' ? { delay_days: 3, delay_hours: 0 } : {}),
+                ...customData,
+            }
 
-    // Quote Modal State
-    const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false)
-    const [pendingNodeLabel, setPendingNodeLabel] = useState("")
+            const { data, error } = await supabase
+                .from('chantier_nodes')
+                .insert({
+                    chantier_id: chantierId,
+                    type: 'step',
+                    action_type: actionType,
+                    label,
+                    status: 'pending',
+                    position_x: posX,
+                    position_y: posY,
+                    data: defaultData,
+                })
+                .select()
+                .single()
 
-    // Open Modal instead of direct add
-    const handleAddClick = () => {
-        setIsModalOpen(true)
-    }
+            if (error || !data) {
+                showToast('error', "Erreur lors de l'ajout de l'étape.")
+                return
+            }
 
-    // Function called when user selects a type in the modal
-    const handleNodeSelect = async (type: string, label: string) => {
-        setIsModalOpen(false)
+            setDbNodes((prev) =>
+                prev.some((n) => n.id === data.id) ? prev : [...prev, data as WorkflowNode]
+            )
+            setIsAddModalOpen(false)
+            showToast('success', `Étape "${label}" ajoutée.`)
+        },
+        [chantierId, dbNodes, dbEdges, pushHistory, supabase, showToast]
+    )
 
-        // SPECIAL CASE: Linked Quote
-        if (type === 'quote') {
-            setPendingNodeLabel(label)
-            setIsQuoteModalOpen(true)
-            return
-        }
-
-        await createNode(type, label)
-    }
-
-    const handleQuoteCreated = async (quoteId: string, quoteTitle: string) => {
-        // Create the node linked to this quote
-        // We store the quote ID in 'data'
-        await createNode('quote', quoteTitle || "Devis", { devis_id: quoteId })
-        setIsQuoteModalOpen(false)
-    }
-
-    const createNode = async (type: string, label: string, extraData: any = {}) => {
-        // Center new node on current view
-        let x = 100
-        let y = 100
-
-        if (containerRef.current) {
-            const rect = containerRef.current.getBoundingClientRect()
-            const centerX = rect.width / 2
-            const centerY = rect.height / 2
-            x = centerX - viewPos.x
-            y = centerY - viewPos.y
-        }
-
-        const newNode = {
-            chantier_id: chantierId,
-            label: label,
-            type: 'step',
-            action_type: type, // Store the specific action type
-            status: 'pending',
-            position_x: x, // Centered
-            position_y: y,
-            data: extraData // Link to Quote or other data
-        }
-
-        const { data, error } = await supabase.from('chantier_nodes').insert(newNode).select().single()
-        if (data) setNodes([...nodes, data])
-    }
+    const handleSelectNodeType = useCallback(
+        (type: ActionType, label: string) => {
+            if (type === 'quote') {
+                setIsAddModalOpen(false)
+                setIsQuoteModalOpen(true)
+            } else {
+                createNode(type, label)
+            }
+        },
+        [createNode]
+    )
 
     // Delete Node
-    const deleteNode = async (id: string) => {
-        const targetNode = nodes.find(n => n.id === id)
-        const label = targetNode?.label || "cette étape"
-        const ok = await confirm({
-            title: `Supprimer l'étape « ${label} » ?`,
-            message: `Êtes-vous sûr de vouloir supprimer cette étape du suivi de chantier ? Ses liaisons seront également supprimées.`,
-            confirmText: "Oui, supprimer",
-            cancelText: "Non, annuler",
-            variant: "danger"
-        })
-        if (!ok) return
+    const deleteNode = useCallback(
+        async (nodeId: string) => {
+            pushHistory(dbNodes, dbEdges)
+            setDbNodes((prev) => prev.filter((n) => n.id !== nodeId))
+            setDbEdges((prev) => prev.filter((e) => e.source !== nodeId && e.target !== nodeId))
 
-        // Optimistic update
-        setNodes(prev => prev.filter(n => n.id !== id))
-        setEdges(prev => prev.filter(e => e.source !== id && e.target !== id))
+            await supabase
+                .from('chantier_edges')
+                .delete()
+                .or(`source.eq.${nodeId},target.eq.${nodeId}`)
+            await supabase.from('chantier_nodes').delete().eq('id', nodeId)
 
-        await supabase.from('chantier_edges').delete().or(`source.eq.${id},target.eq.${id}`)
-        await supabase.from('chantier_nodes').delete().eq('id', id)
-    }
+            await checkWorkflowIntegrity(chantierId)
+            showToast('info', 'Étape supprimée.')
+        },
+        [chantierId, dbNodes, dbEdges, pushHistory, supabase, showToast]
+    )
 
-    // Update Node Label
-    const updateNodeLabel = async (id: string, newLabel: string) => {
-        setNodes(prev => prev.map(n => n.id === id ? { ...n, label: newLabel } : n))
-        await supabase.from('chantier_nodes').update({ label: newLabel }).eq('id', id)
-    }
+    // Delete Edge
+    const deleteEdge = useCallback(
+        async (edgeId: string) => {
+            const targetEdge = dbEdges.find((e) => e.id === edgeId)
+            if (!targetEdge) return
+            pushHistory(dbNodes, dbEdges)
 
-    const [processingNodeId, setProcessingNodeId] = useState<string | null>(null)
+            setDbEdges((prev) => prev.filter((e) => e.id !== edgeId))
+            await supabase.from('chantier_edges').delete().eq('id', edgeId)
 
-    // Toggle Status
-    const toggleStatus = async (id: string, currentStatus: string) => {
-        if (processingNodeId) return // Prevent double clicks
-
-        const targetNode = nodes.find(n => n.id === id)
-        if (!targetNode) return
-
-        // 1. Check "Play" Node Dependency (Global Lock)
-        const playNode = nodes.find(n => n.action_type === 'play')
-
-        // If we are toggling the Play node OFF -> Reset EVERYTHING
-        if (targetNode.action_type === 'play' && currentStatus === 'done') {
-            const ok = await confirm({
-                title: "Désactiver le lancement ?",
-                message: "⚠️ Attention : Désactiver le lancement va réinitialiser toutes les étapes du chantier au statut « en attente ». Voulez-vous continuer ?",
-                confirmText: "Oui, réinitialiser",
-                cancelText: "Non, annuler",
-                variant: "warning"
-            })
-            if (!ok) return
-
-            setProcessingNodeId(id)
-            setNodes(prev => prev.map(n => ({ ...n, status: 'pending' }))) // Reset all locally
-
-            // DB Reset all
-            await supabase.from('chantier_nodes').update({ status: 'pending' }).eq('chantier_id', chantierId)
-
-            setProcessingNodeId(null)
-            return
-        }
-
-        // If we are trying to validate a normal node, check if Play is active
-        if (playNode && playNode.status !== 'done' && targetNode.action_type !== 'play') {
-            alert("⚠️ Veuillez lancer le chantier (étape 'Lancement') avant de valider d'autres étapes.")
-            return
-        }
-
-        // 2. Sequential Validation Check (Dependencies)
-        // Find all incoming edges to this node
-        const incomingEdges = edges.filter(e => e.target === id)
-        const parentIds = incomingEdges.map(e => e.source)
-
-        // Check if all parents are done
-        const parentsNotDone = nodes.filter(n => parentIds.includes(n.id) && n.status !== 'done')
-
-        if (parentsNotDone.length > 0 && currentStatus === 'pending') {
-            alert("⚠️ Vous devez valider l'étape précédente avant de passer à celle-ci.")
-            return
-        }
-
-        // 3. Proceed with Toggle
-        setProcessingNodeId(id)
-        const newStatus = currentStatus === 'pending' ? 'done' : 'pending'
-
-        // Optimistic Update
-        setNodes(prev => prev.map(n => n.id === id ? { ...n, status: newStatus as any } : n))
-
-        await supabase.from('chantier_nodes').update({ status: newStatus }).eq('id', id)
-
-        // Trigger GLOBAL INTEGRITY CHECK (New Engine)
-        if (newStatus === 'done' || newStatus === 'pending') {
-            console.log(`🚀 [WORKFLOW ENGINE] Checking integrity after update on "${targetNode.label}"...`)
-            const { checkWorkflowIntegrity } = await import('@/app/actions/workflowEngine')
-            checkWorkflowIntegrity(chantierId).then(res => {
-                console.log(`✅ [ENGINE RESULT]`, res)
-                if (res.success && res.updates && res.updates.length > 0) {
-                    // Refresh local state if server updated nodes (Anti-flicker or just trust Realtime?)
-                    // Ideally Realtime handles it, but we can fast-apply updates
-                    // For now, trust Realtime/Optimistic
-                    console.log(`🔄 [ENGINE] Updates applied:`, res.updates.length)
-                }
-            }).catch(err => {
-                console.error(`❌ [ENGINE ERROR]`, err)
-            })
-        }
-
-        setProcessingNodeId(null)
-    }
-
-    // Connect Logic (Original Drag)
-    const startConnection = (nodeId: string, e: React.MouseEvent) => {
-        e.stopPropagation() // Prevent node drag
-        setConnectingNodeId(nodeId)
-    }
-
-    // Helper to create edge
-    const createEdge = async (sourceId: string, targetId: string) => {
-        console.log("🛠️ createEdge called", { sourceId, targetId })
-        // Check duplicates
-        if (edges.some(e => e.source === sourceId && e.target === targetId)) {
-            console.warn("⚠️ Duplicate edge detected")
-            return
-        }
-        if (sourceId === targetId) {
-            console.warn("⚠️ Self-loop detected")
-            return
-        }
-
-        const newEdge = {
-            chantier_id: chantierId,
-            source: sourceId,
-            target: targetId
-        }
-
-        const tempId = Math.random().toString()
-        console.log("➕ Optimistic Add:", tempId)
-        setEdges(prev => [...prev, { ...newEdge, id: tempId }])
-
-        const { data, error } = await supabase.from('chantier_edges').insert(newEdge).select().single()
-
-        if (error) {
-            console.error("❌ DB Insert Error:", error)
-            // Rollback? For now let's just see the error.
-        }
-
-        if (data) {
-            console.log("✅ DB Insert Success:", data)
-            setEdges(prev => prev.map(e => e.id === tempId ? data : e))
-        }
-    }
-
-    const endConnection = async (targetId: string) => {
-        if (!connectingNodeId || connectingNodeId === targetId) {
-            setConnectingNodeId(null)
-            return
-        }
-        await createEdge(connectingNodeId, targetId)
-        setConnectingNodeId(null)
-    }
-
-    // Manual Link Mode Click Logic
-    const handleNodeLinkClick = async (id: string) => {
-        console.log("📍 Node Clicked:", id, " | Mode Lien:", isLinkMode, " | Source:", linkSourceId)
-        if (!linkSourceId) {
-            // Select Source
-            console.log("👉 Selection Source:", id)
-            setLinkSourceId(id)
-        } else {
-            // Select Target -> Create Link
-            console.log("🔗 Tentative de liaison vers:", id)
-            if (id !== linkSourceId) {
-                console.log("✅ Création du lien...")
-                await createEdge(linkSourceId, id)
-                setLinkSourceId(null)
-            } else {
-                console.log("❌ Annulé: Source == Cible")
-                setLinkSourceId(null)
+            // Clean up condition node branches map if applicable
+            const sourceNode = dbNodes.find((n) => n.id === targetEdge.source)
+            if (sourceNode?.action_type === 'condition' && sourceNode.data?.branches) {
+                const nextBranches = { ...sourceNode.data.branches }
+                delete nextBranches[targetEdge.target]
+                const nextData = { ...sourceNode.data, branches: nextBranches }
+                setDbNodes((prev) =>
+                    prev.map((n) => (n.id === sourceNode.id ? { ...n, data: nextData } : n))
+                )
+                await supabase
+                    .from('chantier_nodes')
+                    .update({ data: nextData })
+                    .eq('id', sourceNode.id)
             }
-        }
-    }
 
-    // Global Mouse Move for connecting line AND Panning
-    const handleMouseMove = (e: React.MouseEvent) => {
-        // Broadcast mouse move
-        if (containerRef.current) {
-            const rect = containerRef.current.getBoundingClientRect()
-            const gridX = e.clientX - rect.left - viewPos.x
-            const gridY = e.clientY - rect.top - viewPos.y
-            emitCursorMove(gridX, gridY)
-        }
+            await checkWorkflowIntegrity(chantierId)
+            showToast('info', 'Lien supprimé.')
+        },
+        [chantierId, dbNodes, dbEdges, pushHistory, supabase, showToast]
+    )
 
-        // Panning Logic (cadencé avec requestAnimationFrame)
-        if (isPanning) {
-            const dx = e.clientX - lastPanPos.current.x
-            const dy = e.clientY - lastPanPos.current.y
-            lastPanPos.current = { x: e.clientX, y: e.clientY }
+    // Connect two nodes via drag-to-connect with strict cycle detection
+    const handleConnect = useCallback(
+        async (connection: Connection) => {
+            const { source, target, sourceHandle } = connection
+            if (!source || !target) return
 
-            if (!panRafRef.current) {
-                panRafRef.current = requestAnimationFrame(() => {
-                    setViewPos(prev => ({ x: prev.x + dx, y: prev.y + dy }))
-                    panRafRef.current = null
+            if (source === target) {
+                showToast('error', 'Un bloc ne peut pas être relié à lui-même.')
+                return
+            }
+
+            if (dbEdges.some((e) => e.source === source && e.target === target)) {
+                showToast('info', 'Ce lien existe déjà.')
+                return
+            }
+
+            if (wouldCreateCycle(dbEdges, source, target)) {
+                showToast('error', 'Lien refusé : une boucle circulaire casserait la séquence.')
+                return
+            }
+
+            pushHistory(dbNodes, dbEdges)
+            const branchHandle =
+                sourceHandle === 'true' || sourceHandle === 'false' ? sourceHandle : null
+
+            // Insert edge (try with source_handle, fallback if migration not yet applied)
+            let inserted: WorkflowEdge | null = null
+            const { data, error } = await supabase
+                .from('chantier_edges')
+                .insert({
+                    chantier_id: chantierId,
+                    source,
+                    target,
+                    ...(branchHandle ? { source_handle: branchHandle } : {}),
                 })
+                .select()
+                .single()
+
+            if (!error && data) {
+                inserted = data as WorkflowEdge
+            } else {
+                const { data: legacyData, error: legacyErr } = await supabase
+                    .from('chantier_edges')
+                    .insert({
+                        chantier_id: chantierId,
+                        source,
+                        target,
+                    })
+                    .select()
+                    .single()
+                if (!legacyErr && legacyData) {
+                    inserted = { ...(legacyData as WorkflowEdge), source_handle: branchHandle }
+                }
+            }
+
+            if (!inserted) {
+                showToast('error', 'Impossible de créer ce lien.')
+                return
+            }
+
+            setDbEdges((prev) =>
+                prev.some((e) => e.id === inserted!.id) ? prev : [...prev, inserted!]
+            )
+
+            // If source is a condition node, persist branch mapping in sourceNode.data.branches
+            const sourceNode = dbNodes.find((n) => n.id === source)
+            if (sourceNode?.action_type === 'condition') {
+                const branch: 'true' | 'false' = branchHandle === 'false' ? 'false' : 'true'
+                const nextData: WorkflowNodeData = {
+                    ...(sourceNode.data || {}),
+                    branches: {
+                        ...(sourceNode.data?.branches || {}),
+                        [target]: branch,
+                    },
+                }
+                setDbNodes((prev) =>
+                    prev.map((n) => (n.id === source ? { ...n, data: nextData } : n))
+                )
+                await supabase
+                    .from('chantier_nodes')
+                    .update({ data: nextData })
+                    .eq('id', source)
+            }
+
+            await runEngineSync(true)
+        },
+        [chantierId, dbNodes, dbEdges, pushHistory, supabase, showToast, runEngineSync]
+    )
+
+    // Toggle Node Status (with play confirmation & parent guards)
+    const executeToggleStatus = useCallback(
+        async (node: WorkflowNode, forceResetPlay = false) => {
+            if (node.action_type === 'play' && node.status === 'done' && !forceResetPlay) {
+                setConfirmResetPlay(node)
+                return
+            }
+
+            const playNode = dbNodes.find((n) => n.action_type === 'play')
+            const isPlay = node.action_type === 'play'
+
+            // Reset entire chantier when toggling play OFF
+            if (isPlay && node.status === 'done') {
+                setProcessingNodeId(node.id)
+                setDbNodes((prev) =>
+                    prev.map((n) => ({
+                        ...n,
+                        status: 'pending',
+                        data: { ...(n.data || {}), branch_skipped: false },
+                    }))
+                )
+                await supabase
+                    .from('chantier_nodes')
+                    .update({ status: 'pending' })
+                    .eq('chantier_id', chantierId)
+                await runEngineSync(true)
+                setProcessingNodeId(null)
+                showToast('info', 'Automatisation réinitialisée.')
+                return
+            }
+
+            const nextStatus = node.status === 'done' ? 'pending' : 'done'
+
+            // Guard: cannot validate non-play node if play exists and is not active
+            if (!isPlay && nextStatus === 'done') {
+                if (playNode && playNode.status !== 'done') {
+                    showToast('error', "Activez d'abord le bloc Lancement.")
+                    return
+                }
+                const parentIds = dbEdges
+                    .filter((e) => e.target === node.id)
+                    .map((e) => e.source)
+                const pendingParent = parentIds
+                    .map((pid) => dbNodes.find((n) => n.id === pid))
+                    .find((p) => p && p.status !== 'done')
+                if (pendingParent) {
+                    showToast(
+                        'error',
+                        `Complétez d'abord l'étape précédente : "${pendingParent.label}".`
+                    )
+                    return
+                }
+            }
+
+            setProcessingNodeId(node.id)
+            setDbNodes((prev) =>
+                prev.map((n) => (n.id === node.id ? { ...n, status: nextStatus } : n))
+            )
+
+            await supabase
+                .from('chantier_nodes')
+                .update({ status: nextStatus })
+                .eq('id', node.id)
+
+            await runEngineSync(true)
+            setProcessingNodeId(null)
+        },
+        [chantierId, dbNodes, dbEdges, supabase, runEngineSync, showToast]
+    )
+
+    // Rename Node
+    const handleRenameNode = useCallback(
+        async (nodeId: string, label: string) => {
+            setDbNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, label } : n)))
+            await supabase.from('chantier_nodes').update({ label }).eq('id', nodeId)
+        },
+        [supabase]
+    )
+
+    // Save Node Data from NodeDataModal
+    const handleSaveNodeData = useCallback(
+        async (nodeId: string, newData: WorkflowNodeData) => {
+            setDbNodes((prev) =>
+                prev.map((n) => (n.id === nodeId ? { ...n, data: newData } : n))
+            )
+            const { error } = await supabase
+                .from('chantier_nodes')
+                .update({ data: newData })
+                .eq('id', nodeId)
+
+            if (error) {
+                showToast('error', 'Erreur lors de la sauvegarde de la configuration.')
+            } else {
+                showToast('success', 'Configuration enregistrée.')
+                await runEngineSync(true)
+            }
+        },
+        [supabase, showToast, runEngineSync]
+    )
+
+    // Confirm Material Order directly from Node Card
+    const handleConfirmMaterial = useCallback(
+        async (nodeId: string) => {
+            setProcessingNodeId(nodeId)
+            const res = await confirmMaterialOrder(nodeId)
+            await fetchAllData(false)
+            setProcessingNodeId(null)
+            if (res.success) {
+                showToast('success', 'Commande matériaux confirmée — étape débloquée !')
+            } else {
+                showToast('error', res.error || 'Erreur lors de la confirmation.')
+            }
+        },
+        [fetchAllData, showToast]
+    )
+
+    // Reset execution flags on an automation node
+    const handleResetNodeExecution = useCallback(
+        async (nodeId: string) => {
+            setProcessingNodeId(nodeId)
+            const res = await resetNodeExecution(nodeId, chantierId)
+            await fetchAllData(false)
+            setProcessingNodeId(null)
+            if (res.success) {
+                showToast('info', "Exécution réinitialisée et réévaluée.")
+            } else {
+                showToast('error', res.error || 'Erreur lors de la réinitialisation.')
+            }
+        },
+        [chantierId, fetchAllData, showToast]
+    )
+
+    // Auto-Layout (Dagre LR / TB)
+    const handleAutoLayout = useCallback(
+        async (direction: 'LR' | 'TB') => {
+            if (dbNodes.length === 0) return
+            pushHistory(dbNodes, dbEdges)
+            setLayoutDir(direction)
+
+            const positions = computeAutoLayout(dbNodes, dbEdges, direction)
+            const nextNodes = dbNodes.map((n) => ({
+                ...n,
+                position_x: positions[n.id]?.x ?? n.position_x,
+                position_y: positions[n.id]?.y ?? n.position_y,
+            }))
+            setDbNodes(nextNodes)
+
+            await Promise.all(
+                nextNodes.map((n) =>
+                    supabase
+                        .from('chantier_nodes')
+                        .update({ position_x: n.position_x, position_y: n.position_y })
+                        .eq('id', n.id)
+                )
+            )
+            emitGraphReload()
+            setTimeout(() => fitView({ padding: 0.2, duration: 400 }), 40)
+            showToast(
+                'success',
+                `Graphe aligné (${direction === 'LR' ? 'Horizontal' : 'Vertical'}).`
+            )
+        },
+        [dbNodes, dbEdges, pushHistory, supabase, emitGraphReload, fitView, showToast]
+    )
+
+    // Undo / Redo restoration helper
+    const restoreSnapshot = useCallback(
+        async (target: HistorySnapshot) => {
+            setDbNodes(target.nodes)
+            setDbEdges(target.edges)
+
+            // Sync positions & existence back to DB cleanly
+            await supabase.from('chantier_edges').delete().eq('chantier_id', chantierId)
+            await supabase.from('chantier_nodes').delete().eq('chantier_id', chantierId)
+
+            if (target.nodes.length > 0) {
+                await supabase.from('chantier_nodes').insert(
+                    target.nodes.map((n) => ({
+                        id: n.id,
+                        chantier_id: chantierId,
+                        type: n.type || 'step',
+                        action_type: n.action_type,
+                        label: n.label,
+                        status: n.status,
+                        position_x: Math.round(n.position_x),
+                        position_y: Math.round(n.position_y),
+                        data: n.data || {},
+                    }))
+                )
+            }
+            if (target.edges.length > 0) {
+                const { error } = await supabase.from('chantier_edges').insert(
+                    target.edges.map((e) => ({
+                        id: e.id,
+                        chantier_id: chantierId,
+                        source: e.source,
+                        target: e.target,
+                        source_handle: e.source_handle || null,
+                    }))
+                )
+                if (error) {
+                    await supabase.from('chantier_edges').insert(
+                        target.edges.map((e) => ({
+                            id: e.id,
+                            chantier_id: chantierId,
+                            source: e.source,
+                            target: e.target,
+                        }))
+                    )
+                }
+            }
+            emitGraphReload()
+        },
+        [chantierId, supabase, emitGraphReload]
+    )
+
+    const handleUndo = useCallback(async () => {
+        if (past.length === 0) return
+        const previous = past[past.length - 1]
+        setPast((p) => p.slice(0, -1))
+        setFuture((f) => [{ nodes: dbNodes, edges: dbEdges }, ...f])
+        await restoreSnapshot(previous)
+        showToast('info', 'Action annulée.')
+    }, [past, dbNodes, dbEdges, restoreSnapshot, showToast])
+
+    const handleRedo = useCallback(async () => {
+        if (future.length === 0) return
+        const next = future[0]
+        setFuture((f) => f.slice(1))
+        setPast((p) => [...p, { nodes: dbNodes, edges: dbEdges }])
+        await restoreSnapshot(next)
+        showToast('info', 'Action rétablie.')
+    }, [future, dbNodes, dbEdges, restoreSnapshot, showToast])
+
+    // Keyboard shortcuts (Ctrl+Z, Ctrl+Y, Delete, Escape)
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement)?.tagName
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                e.preventDefault()
+                if (e.shiftKey) handleRedo()
+                else handleUndo()
+            } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+                e.preventDefault()
+                handleRedo()
+            } else if (e.key === 'Delete' || e.key === 'Backspace') {
+                if (selectedIds.edges.length > 0) {
+                    e.preventDefault()
+                    selectedIds.edges.forEach((eid) => deleteEdge(eid))
+                } else if (selectedIds.nodes.length > 0) {
+                    e.preventDefault()
+                    selectedIds.nodes.forEach((nid) => deleteNode(nid))
+                }
+            } else if (e.key === 'Escape') {
+                setIsAddModalOpen(false)
+                setDataModalNode(null)
+                setIsLogsOpen(false)
+                setIsSaveTemplateOpen(false)
+                setIsLoadTemplateOpen(false)
+                setIsShareOpen(false)
+                setConfirmResetPlay(null)
             }
         }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+    }, [handleUndo, handleRedo, selectedIds, deleteEdge, deleteNode])
 
-        // Connection Line Logic
-        if (connectingNodeId && containerRef.current) {
-            const rect = containerRef.current.getBoundingClientRect()
-            const rawX = e.clientX - rect.left
-            const rawY = e.clientY - rect.top
+    // Compute progress (exclude play & branch_skipped nodes!)
+    const { progressPercent, doneCount, totalActiveSteps } = useMemo(() => {
+        const steps = dbNodes.filter(
+            (n) => n.action_type !== 'play' && !n.data?.branch_skipped
+        )
+        const done = steps.filter((n) => n.status === 'done').length
+        return {
+            totalActiveSteps: steps.length,
+            doneCount: done,
+            progressPercent: steps.length > 0 ? Math.round((done / steps.length) * 100) : 0,
+        }
+    }, [dbNodes])
 
-            setMousePos({
-                x: rawX - viewPos.x,
-                y: rawY - viewPos.y
+    // Sync DB / Realtime state into React Flow nodes while preserving internal measured/dragging/selected state
+    const handleConfigureNode = useCallback((n: WorkflowNode) => {
+        setDataModalNode(n)
+    }, [])
+
+    useEffect(() => {
+        const playNode = dbNodes.find((n) => n.action_type === 'play')
+        const isPlayDone = playNode ? playNode.status === 'done' : true
+
+        setFlowNodes((prev) => {
+            const prevMap = new Map(prev.map((n) => [n.id, n]))
+            return dbNodes.map((node) => {
+                const existing = prevMap.get(node.id)
+                if (draggingNodeIdRef.current === node.id && existing) {
+                    return existing
+                }
+
+                const remote = remoteNodePositions[node.id]
+                const position = remote
+                    ? { x: remote.x, y: remote.y }
+                    : { x: Number(node.position_x) || 0, y: Number(node.position_y) || 0 }
+
+                const incoming = dbEdges.filter((e) => e.target === node.id)
+                const allParentsDone =
+                    incoming.length > 0 &&
+                    incoming.every((e) => {
+                        const p = dbNodes.find((n) => n.id === e.source)
+                        return p?.status === 'done'
+                    })
+                const isNext =
+                    node.action_type !== 'play' &&
+                    node.status === 'pending' &&
+                    !node.data?.branch_skipped &&
+                    isPlayDone &&
+                    allParentsDone
+
+                const linkedDevis =
+                    node.action_type === 'quote'
+                        ? node.data?.devis_id
+                            ? devisList.find((d) => d.id === node.data?.devis_id) || null
+                            : devisList[0] || null
+                        : null
+
+                const linkedFacture =
+                    node.action_type === 'invoice'
+                        ? node.data?.facture_id
+                            ? facturesList.find((f) => f.id === node.data?.facture_id) || null
+                            : facturesList[0] || null
+                        : null
+
+                const flowData: FlowNodeData = {
+                    node,
+                    isNext,
+                    isProcessing: processingNodeId === node.id,
+                    linkedDevis,
+                    linkedFacture,
+                    onToggleStatus: executeToggleStatus,
+                    onConfigure: handleConfigureNode,
+                    onRename: handleRenameNode,
+                    onDelete: deleteNode,
+                    onConfirmMaterial: handleConfirmMaterial,
+                }
+
+                return {
+                    ...(existing || {}),
+                    id: node.id,
+                    type: 'workflowNode',
+                    position,
+                    data: flowData as unknown as Record<string, unknown>,
+                }
+            })
+        })
+    }, [
+        dbNodes,
+        dbEdges,
+        remoteNodePositions,
+        devisList,
+        facturesList,
+        processingNodeId,
+        executeToggleStatus,
+        handleConfigureNode,
+        handleRenameNode,
+        deleteNode,
+        handleConfirmMaterial,
+    ])
+
+    // Build React Flow edges
+    const rfEdges: RFEdge[] = useMemo(() => {
+        return dbEdges.map((edge) => {
+            const sourceNode = dbNodes.find((n) => n.id === edge.source)
+            const targetNode = dbNodes.find((n) => n.id === edge.target)
+            const branch = getEdgeBranch(edge, sourceNode)
+            const isSkipped = Boolean(
+                targetNode?.data?.branch_skipped ||
+                    (sourceNode?.action_type === 'condition' &&
+                        typeof sourceNode.data?.condition_result === 'boolean' &&
+                        branch !== (sourceNode.data.condition_result ? 'true' : 'false'))
+            )
+            const isCompleted =
+                !isSkipped && sourceNode?.status === 'done' && targetNode?.status === 'done'
+            const isActive =
+                !isSkipped && sourceNode?.status === 'done' && targetNode?.status !== 'done'
+
+            const edgeData: WorkflowEdgeData = {
+                branch,
+                isActive,
+                isCompleted,
+                isSkipped,
+                onDeleteEdge: deleteEdge,
+            }
+
+            return {
+                id: edge.id,
+                source: edge.source,
+                target: edge.target,
+                sourceHandle: branch || undefined,
+                type: 'workflowEdge',
+                animated: isActive,
+                selected: selectedIds.edges.includes(edge.id),
+                markerEnd: {
+                    type: MarkerType.ArrowClosed,
+                    width: 16,
+                    height: 16,
+                    color: isSkipped
+                        ? '#94a3b8'
+                        : branch === 'true'
+                        ? '#10b981'
+                        : branch === 'false'
+                        ? '#f43f5e'
+                        : isCompleted
+                        ? '#22c55e'
+                        : isActive
+                        ? '#3b82f6'
+                        : '#64748b',
+                },
+                data: edgeData as unknown as Record<string, unknown>,
+            }
+        })
+    }, [dbEdges, dbNodes, selectedIds.edges, deleteEdge])
+
+    // Handle React Flow node changes natively via changes.applyTo (zero flicker during drag)
+    const handleNodesChange: OnNodesChange = useCallback((changes) => {
+        setFlowNodes((prev) => changes.applyTo(prev))
+
+        const selectChanges = changes.getByType('select')
+        if (selectChanges.length > 0) {
+            setSelectedIds((prev) => {
+                const nextSet = new Set(prev.nodes)
+                let changed = false
+                for (const sc of selectChanges) {
+                    if (sc.selected && !nextSet.has(sc.id)) {
+                        nextSet.add(sc.id)
+                        changed = true
+                    } else if (!sc.selected && nextSet.has(sc.id)) {
+                        nextSet.delete(sc.id)
+                        changed = true
+                    }
+                }
+                return changed ? { ...prev, nodes: Array.from(nextSet) } : prev
             })
         }
-    }
+    }, [])
 
-    const handleMouseDown = (e: React.MouseEvent) => {
-        // Start Panning if on background (and not delete mode)
-        if (!isDeleteMode && !isLinkMode && e.button === 0) { // Left click
-            setIsPanning(true)
-            lastPanPos.current = { x: e.clientX, y: e.clientY }
+    const handleEdgesChange: OnEdgesChange = useCallback((changes) => {
+        const selectChanges = changes.getByType('select')
+        if (selectChanges.length > 0) {
+            setSelectedIds((prev) => {
+                const nextSet = new Set(prev.edges)
+                let changed = false
+                for (const sc of selectChanges) {
+                    if (sc.selected && !nextSet.has(sc.id)) {
+                        nextSet.add(sc.id)
+                        changed = true
+                    } else if (!sc.selected && nextSet.has(sc.id)) {
+                        nextSet.delete(sc.id)
+                        changed = true
+                    }
+                }
+                return changed ? { ...prev, edges: Array.from(nextSet) } : prev
+            })
         }
-    }
+    }, [])
 
-    const handleMouseUp = () => {
-        if (panRafRef.current) {
-            cancelAnimationFrame(panRafRef.current)
-            panRafRef.current = null
-        }
-        setIsPanning(false)
-        setConnectingNodeId(null) // Cancel connection if dropped on empty space
-    }
+    const handleMove = useCallback((_e: unknown, vp: Viewport) => {
+        setViewport((prev) =>
+            prev.x === vp.x && prev.y === vp.y && prev.zoom === vp.zoom ? prev : vp
+        )
+    }, [])
 
-    const handleMouseLeave = () => {
-        if (panRafRef.current) {
-            cancelAnimationFrame(panRafRef.current)
-            panRafRef.current = null
-        }
-        setIsPanning(false)
-        setConnectingNodeId(null)
-    }
+    const handleInit = useCallback(() => {
+        const vp = getViewport()
+        setViewport((prev) =>
+            prev.x === vp.x && prev.y === vp.y && prev.zoom === vp.zoom ? prev : vp
+        )
+    }, [getViewport])
 
-    // Open Data Modal
-    const handleEditData = (node: Node) => {
-        setDataModalNode(node)
-    }
+    const miniMapNodeColor = useCallback((rfNode: RFNode) => {
+        const fd = rfNode.data as unknown as FlowNodeData
+        return getActionMeta(fd?.node?.action_type).accentHex
+    }, [])
 
-    // Save Node Data
-    const handleNodeDataSave = async (id: string, data: any) => {
-        // Optimistic
-        setNodes(prev => prev.map(n => n.id === id ? { ...n, data } : n))
-        // DB
-        await supabase.from('chantier_nodes').update({ data }).eq('id', id)
-    }
+    const handleMouseMove = useCallback(
+        (e: React.MouseEvent) => {
+            if (!wrapperRef.current || draggingNodeIdRef.current) return
+            const flowPos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+            emitCursorMove(flowPos.x, flowPos.y)
+        },
+        [screenToFlowPosition, emitCursorMove]
+    )
 
-    // Toggle Link Mode
-    const toggleLinkMode = () => {
-        setIsLinkMode(!isLinkMode)
-        setIsDeleteMode(false) // Exclusive modes
-        setLinkSourceId(null)
-    }
-
-    const toggleDeleteMode = () => {
-        setIsDeleteMode(!isDeleteMode)
-        setIsLinkMode(false) // Exclusive modes
-    }
-
-
-    // Calculate Progress
-    const totalNodes = nodes.filter(n => n.type !== 'start').length
-    const doneNodes = nodes.filter(n => n.type !== 'start' && n.status === 'done').length
-    const progress = totalNodes === 0 ? 0 : Math.round((doneNodes / totalNodes) * 100)
-
-    if (loading) return <div className="text-white">Chargement du graphe...</div>
+    const isDark = resolvedTheme !== 'light'
 
     return (
-        <div className="relative h-[80vh] w-full bg-[#0A0A0A] rounded-3xl border border-white/10 overflow-hidden shadow-2xl">
-            {/* Collaborative Cursors (UI Only) */}
-            <CollaborativeCursors
-                cursors={cursors}
-                presentUsers={presentUsers}
-                viewPos={viewPos}
-            />
+        <div
+            ref={wrapperRef}
+            onMouseMove={handleMouseMove}
+            className="relative w-full h-full rounded-2xl overflow-hidden border border-gray-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] shadow-xl select-none"
+        >
+            {/* Top-Left Overlay: Progress + Studio Toolbar */}
+            <div className="absolute top-4 left-4 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100%-10rem)]">
+                {/* Progress Pill */}
+                <div className="flex items-center gap-3 px-3.5 py-2 rounded-xl bg-white/90 dark:bg-[#141720]/90 backdrop-blur-md border border-gray-200 dark:border-white/10 shadow-sm">
+                    <div className="flex flex-col">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                            Avancement
+                        </span>
+                        <span className="text-xs font-bold text-gray-900 dark:text-white">
+                            {doneCount}/{totalActiveSteps} ({progressPercent}%)
+                        </span>
+                    </div>
+                    <div className="w-20 h-2 rounded-full bg-gray-200 dark:bg-white/10 overflow-hidden">
+                        <div
+                            className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-500 transition-all duration-500"
+                            style={{ width: `${progressPercent}%` }}
+                        />
+                    </div>
+                </div>
 
-            {/* Grid Background - Moves with Pan */}
-            <GraphBackground viewPos={viewPos} />
+                {/* Primary Actions Toolbar */}
+                <div className="flex flex-wrap items-center gap-1 p-1.5 rounded-xl bg-white/90 dark:bg-[#141720]/90 backdrop-blur-md border border-gray-200 dark:border-white/10 shadow-sm">
+                    <button
+                        onClick={() => setIsAddModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm transition-colors"
+                    >
+                        <Plus size={14} />
+                        Étape
+                    </button>
 
-            {/* UI Overlay (Fixed) */}
-            <div className="absolute top-6 left-6 z-50 flex items-center gap-4 pointer-events-none">
-                <GraphOverlay progress={progress} />
+                    <div className="h-5 w-px bg-gray-200 dark:bg-white/10 mx-0.5" />
 
-                {/* Actions Toolbar */}
-                <GraphToolbar
-                    isDeleteMode={isDeleteMode}
-                    toggleDeleteMode={toggleDeleteMode}
-                    isLinkMode={isLinkMode}
-                    toggleLinkMode={toggleLinkMode}
-                    onAddClick={handleAddClick}
-                    onCenterClick={() => setViewPos({ x: 0, y: 0 })}
-                    onLogsClick={() => setIsLogsOpen(true)}
-                    onSaveTemplateClick={() => setIsSaveTemplateOpen(true)}
-                    onLoadTemplateClick={() => setIsLoadTemplateOpen(true)}
-                />
+                    <button
+                        onClick={() => runEngineSync(false)}
+                        disabled={syncing}
+                        title="Synchroniser et évaluer tout le workflow"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+                    >
+                        <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+                        Exécuter
+                    </button>
+
+                    <button
+                        onClick={() => handleAutoLayout(layoutDir === 'LR' ? 'TB' : 'LR')}
+                        title="Réorganiser automatiquement le graphe (Horizontal / Vertical)"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
+                    >
+                        {layoutDir === 'LR' ? (
+                            <ArrowLeftRight size={14} />
+                        ) : (
+                            <ArrowDownUp size={14} />
+                        )}
+                        Auto-Layout
+                    </button>
+
+                    <button
+                        onClick={() => fitView({ padding: 0.2, duration: 350 })}
+                        title="Ajuster la vue à tout le graphe"
+                        className="p-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
+                    >
+                        <Maximize2 size={14} />
+                    </button>
+
+                    <div className="h-5 w-px bg-gray-200 dark:bg-white/10 mx-0.5" />
+
+                    <button
+                        onClick={handleUndo}
+                        disabled={past.length === 0}
+                        title="Annuler (Ctrl+Z)"
+                        className="p-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-30 transition-colors"
+                    >
+                        <Undo2 size={14} />
+                    </button>
+                    <button
+                        onClick={handleRedo}
+                        disabled={future.length === 0}
+                        title="Rétablir (Ctrl+Y)"
+                        className="p-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-30 transition-colors"
+                    >
+                        <Redo2 size={14} />
+                    </button>
+
+                    <div className="h-5 w-px bg-gray-200 dark:bg-white/10 mx-0.5" />
+
+                    <button
+                        onClick={() => setIsLoadTemplateOpen(true)}
+                        title="Charger un modèle de workflow"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
+                    >
+                        <FolderOpen size={14} />
+                        Modèles
+                    </button>
+                    <button
+                        onClick={() => setIsSaveTemplateOpen(true)}
+                        title="Sauvegarder ce graphe comme modèle"
+                        className="p-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
+                    >
+                        <Save size={14} />
+                    </button>
+
+                    <div className="h-5 w-px bg-gray-200 dark:bg-white/10 mx-0.5" />
+
+                    <button
+                        onClick={() => setIsShareOpen(true)}
+                        title="Portail de suivi client partageable"
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                            shareEnabled
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25'
+                                : 'text-blue-700 dark:text-blue-400 hover:bg-blue-500/10'
+                        }`}
+                    >
+                        <Share2 size={14} />
+                        Suivi Client
+                    </button>
+
+                    <button
+                        onClick={() => setIsLogsOpen(true)}
+                        title="Journal d'exécution du moteur"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 transition-colors"
+                    >
+                        <Terminal size={14} />
+                        Logs
+                    </button>
+                </div>
             </div>
 
-            {/* Mode Indicators */}
-            {isDeleteMode && (
-                <div className="absolute top-20 left-6 z-50 bg-red-500/20 border border-red-500/50 text-red-100 px-3 py-1 rounded-lg text-xs font-medium animate-pulse backdrop-blur-sm pointer-events-none">
-                    Mode Suppression : Cliquez sur une étape pour la supprimer
-                </div>
-            )}
-            {isLinkMode && (
-                <div className="absolute top-20 left-6 z-50 bg-blue-500/20 border border-blue-500/50 text-blue-100 px-3 py-1 rounded-lg text-xs font-medium animate-pulse backdrop-blur-sm pointer-events-none">
-                    {!linkSourceId
-                        ? "Mode Lien : Sélectionnez l'étape de départ"
-                        : "Mode Lien : Sélectionnez l'étape d'arrivée"
-                    }
-                </div>
-            )}
-
-            {/* Canvas Area (Interactive Wrapper) */}
-            <div
-                className={`absolute inset-0 z-0 ${isDeleteMode ? 'cursor-not-allowed' : (isLinkMode ? 'cursor-crosshair' : (isPanning ? 'cursor-grabbing' : 'cursor-grab'))}`}
-                ref={containerRef}
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-                onMouseLeave={handleMouseLeave}
-            >
-                {/* Transform Layer */}
-                <div
-                    className="absolute top-0 left-0 w-full h-full transform-gpu transition-transform duration-75 ease-out origin-top-left"
-                    style={{ transform: `translate(${viewPos.x}px, ${viewPos.y}px)` }}
-                >
-
-                    {/* SVG Connections Layer */}
-                    <svg className="absolute top-0 left-0 w-full h-full pointer-events-none overflow-visible">
-                        <defs>
-                            <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="28" refY="3.5" orient="auto">
-                                <polygon points="0 0, 10 3.5, 0 7" fill="rgba(255,255,255,0.4)" />
-                            </marker>
-                        </defs>
-
-                        {edges.map(edge => (
-                            <GraphEdge key={edge.id} edge={edge} nodes={visibleNodes} />
+            {/* Top-Right: Present Collaborators */}
+            {presentUsers.length > 0 && (
+                <div className="absolute top-4 right-4 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/90 dark:bg-[#141720]/90 backdrop-blur-md border border-gray-200 dark:border-white/10 shadow-sm">
+                    <div className="flex -space-x-2">
+                        {presentUsers.map((u: any, idx: number) => (
+                            <div
+                                key={`${u.email || idx}-${idx}`}
+                                title={u.email}
+                                className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-white ring-2 ring-white dark:ring-[#141720]"
+                                style={{ backgroundColor: u.color || '#3b82f6' }}
+                            >
+                                {(u.email?.[0] || 'U').toUpperCase()}
+                            </div>
                         ))}
-
-                        {/* Temporary Connection Line (Drag) */}
-                        {connectingNodeId && (() => {
-                            const start = nodes.find(n => n.id === connectingNodeId)
-                            if (!start) return null
-
-                            const nodeRadius = 32
-                            const startXCenter = start.position_x + nodeRadius
-                            const startYCenter = start.position_y + nodeRadius
-
-                            const angle = Math.atan2(mousePos.y - startYCenter, mousePos.x - startXCenter)
-                            const startX = startXCenter + Math.cos(angle) * nodeRadius
-                            const startY = startYCenter + Math.sin(angle) * nodeRadius
-
-                            return (
-                                <line
-                                    x1={startX}
-                                    y1={startY}
-                                    x2={mousePos.x}
-                                    y2={mousePos.y}
-                                    stroke="#3B82F6"
-                                    strokeWidth="2"
-                                    strokeDasharray="5,5"
-                                    className="animate-pulse"
-                                />
-                            )
-                        })()}
-
-                        {/* Temporary Connection Line (Link Mode - Source Selected) */}
-                        {isLinkMode && linkSourceId && (() => {
-                            // Can show a line to the mouse cursor?
-                            // We have access to mousePos IF we track it globally in link mode.
-                            // Currently handleMouseMove tracks mousePos only if connectingNodeId.
-                            // Let's enable checking mousePos generally if we want this visual.
-                            // For now, highlighting the source is enough.
-                            return null
-                        })()}
-                    </svg>
-
-                    {/* Nodes */}
-                    {nodes.map((node) => {
-                        // Calculate if this node is the "Next" one to be validated
-                        const incomingEdges = edges.filter(e => e.target === node.id)
-                        const parentIds = incomingEdges.map(e => e.source)
-                        const parents = nodes.filter(n => parentIds.includes(n.id))
-                        const allParentsDone = parents.every(p => p.status === 'done')
-
-                        const playNode = nodes.find(n => n.action_type === 'play')
-                        const isPlayDone = playNode ? playNode.status === 'done' : false
-                        const isPlayNode = node.action_type === 'play'
-
-                        // Condition for "Next":
-                        // 1. It must be Pending
-                        // 2. All parents must be Done (Sequential)
-                        // 3. If it's NOT the Play node, the Play node must be Done (Global Lock)
-                        // 4. (Implicit) If it IS the Play node, it depends only on parents (usually none)
-                        const isNext = node.status === 'pending' && allParentsDone && (isPlayNode || isPlayDone)
-
-                        const displayPos = getNodePosition(node)
-
-                        return (
-                            <DraggableNode
-                                key={node.id}
-                                node={{ ...node, position_x: displayPos.x, position_y: displayPos.y }}
-                                containerRef={null as any}
-                                onDrag={(x, y) => handleNodeDrag(node.id, x, y)}
-                                onDragEnd={(x, y) => handleNodeDragEnd(node.id, x, y)}
-                                onToggle={() => toggleStatus(node.id, node.status)}
-                                onConnectStart={(e) => startConnection(node.id, e)}
-                                onConnectEnd={() => endConnection(node.id)}
-                                onRename={(newLabel) => updateNodeLabel(node.id, newLabel)}
-                                isDeleteMode={isDeleteMode}
-                                onDelete={() => deleteNode(node.id)}
-                                isLinkMode={isLinkMode}
-                                isSource={linkSourceId === node.id}
-                                onLinkClick={() => handleNodeLinkClick(node.id)}
-                                onEditData={() => handleEditData(node)}
-                                isProcessing={processingNodeId === node.id}
-                                isNext={isNext}
-                            />
-                        )
-                    })}
+                    </div>
+                    <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400 pl-1">
+                        {presentUsers.length} en ligne
+                    </span>
                 </div>
+            )}
 
-            </div>
+            {/* Inline Reset Play Confirmation Banner */}
+            {confirmResetPlay && (
+                <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl bg-white dark:bg-[#1a1e2a] border border-amber-500/40 shadow-2xl text-xs">
+                    <AlertCircle size={16} className="text-amber-500 shrink-0" />
+                    <span className="text-gray-800 dark:text-gray-200 font-medium">
+                        Désactiver le Lancement va réinitialiser toutes les étapes du chantier. Continuer ?
+                    </span>
+                    <button
+                        onClick={() => setConfirmResetPlay(null)}
+                        className="px-2.5 py-1 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10"
+                    >
+                        Annuler
+                    </button>
+                    <button
+                        onClick={() => {
+                            const node = confirmResetPlay
+                            setConfirmResetPlay(null)
+                            executeToggleStatus(node, true)
+                        }}
+                        className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold"
+                    >
+                        Réinitialiser
+                    </button>
+                </div>
+            )}
 
-            {/* Step Selection Modal */}
+            {/* Toast Notification */}
+            {toast && (
+                <div
+                    className={`absolute bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-2xl border text-xs font-semibold backdrop-blur-md ${
+                        toast.type === 'error'
+                            ? 'bg-red-500/95 text-white border-red-400'
+                            : toast.type === 'success'
+                            ? 'bg-emerald-600/95 text-white border-emerald-400'
+                            : 'bg-slate-900/95 text-white border-white/15'
+                    }`}
+                >
+                    {toast.type === 'error' ? (
+                        <AlertCircle size={15} />
+                    ) : toast.type === 'success' ? (
+                        <CheckCircle2 size={15} />
+                    ) : (
+                        <Info size={15} />
+                    )}
+                    <span>{toast.message}</span>
+                </div>
+            )}
+
+            {/* Loading Overlay */}
+            {loading && (
+                <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-50/80 dark:bg-[#0B0E14]/80 backdrop-blur-sm">
+                    <div className="flex items-center gap-2.5 text-sm font-medium text-gray-600 dark:text-gray-300">
+                        <Loader2 size={20} className="animate-spin text-blue-500" />
+                        Chargement du studio de suivi...
+                    </div>
+                </div>
+            )}
+
+            {/* Empty State CTA */}
+            {!loading && dbNodes.length === 0 && (
+                <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+                    <div className="pointer-events-auto text-center p-8 rounded-3xl bg-white/95 dark:bg-[#141720]/95 border border-gray-200 dark:border-white/10 shadow-2xl max-w-md space-y-4">
+                        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-600 dark:text-blue-400">
+                            <LayoutGrid size={24} />
+                        </div>
+                        <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+                            Votre graphe de chantier est vide
+                        </h3>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
+                            Démarrez en 1 clic à partir d&apos;un modèle BTP prêt à l&apos;emploi ou ajoutez votre première étape (Lancement).
+                        </p>
+                        <div className="flex items-center justify-center gap-3 pt-1">
+                            <button
+                                onClick={() => setIsLoadTemplateOpen(true)}
+                                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-lg shadow-blue-500/20"
+                            >
+                                Charger un modèle BTP
+                            </button>
+                            <button
+                                onClick={() => setIsAddModalOpen(true)}
+                                className="px-4 py-2 rounded-xl bg-gray-100 dark:bg-white/10 hover:bg-gray-200 dark:hover:bg-white/15 text-gray-800 dark:text-white text-xs font-semibold"
+                            >
+                                + Créer une étape
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Collaborative Cursors */}
+            <CollaborativeCursors cursors={cursors} viewport={viewport} />
+
+            {/* React Flow Canvas */}
+            <ReactFlow
+                nodes={flowNodes}
+                edges={rfEdges}
+                nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
+                onNodesChange={handleNodesChange}
+                onEdgesChange={handleEdgesChange}
+                onConnect={handleConnect}
+                onNodeDragStart={(_e, rfNode) => {
+                    draggingNodeIdRef.current = rfNode.id
+                    dragStartSnapshotRef.current = { nodes: dbNodes, edges: dbEdges }
+                }}
+                onNodeDrag={(_e, rfNode) => {
+                    emitNodeDrag(rfNode.id, rfNode.position.x, rfNode.position.y)
+                }}
+                onNodeDragStop={async (_e, rfNode) => {
+                    draggingNodeIdRef.current = null
+                    emitNodeDragEnd(rfNode.id)
+                    const finalX = Math.round(rfNode.position.x)
+                    const finalY = Math.round(rfNode.position.y)
+                    if (dragStartSnapshotRef.current) {
+                        pushHistory(
+                            dragStartSnapshotRef.current.nodes,
+                            dragStartSnapshotRef.current.edges
+                        )
+                        dragStartSnapshotRef.current = null
+                    }
+                    setDbNodes((prev) =>
+                        prev.map((n) =>
+                            n.id === rfNode.id
+                                ? { ...n, position_x: finalX, position_y: finalY }
+                                : n
+                        )
+                    )
+                    await supabase
+                        .from('chantier_nodes')
+                        .update({
+                            position_x: finalX,
+                            position_y: finalY,
+                        })
+                        .eq('id', rfNode.id)
+                }}
+                onMove={handleMove}
+                onInit={handleInit}
+                fitView
+                minZoom={0.25}
+                maxZoom={1.75}
+                className={isDark ? 'dark' : ''}
+                proOptions={{ hideAttribution: true }}
+                deleteKeyCode={null}
+            >
+                <Background
+                    variant={BackgroundVariant.Dots}
+                    gap={22}
+                    size={1.5}
+                    color={isDark ? '#273043' : '#cbd5e1'}
+                />
+                <Controls
+                    position="bottom-left"
+                    showInteractive={false}
+                    className="!bg-white dark:!bg-[#141720] !border !border-gray-200 dark:!border-white/10 !rounded-xl !shadow-lg overflow-hidden"
+                />
+                <MiniMap
+                    position="bottom-right"
+                    pannable
+                    zoomable
+                    nodeColor={miniMapNodeColor}
+                    className="!bg-white/90 dark:!bg-[#141720]/90 !border !border-gray-200 dark:!border-white/10 !rounded-xl !shadow-lg"
+                />
+            </ReactFlow>
+
+            {/* Modals */}
             <NodeSelectionModal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                onSelect={handleNodeSelect}
+                isOpen={isAddModalOpen}
+                onClose={() => setIsAddModalOpen(false)}
+                onSelect={handleSelectNodeType}
             />
 
-            {/* Data Configuration Modal */}
+            <NewNodeQuoteModal
+                isOpen={isQuoteModalOpen}
+                onClose={() => setIsQuoteModalOpen(false)}
+                chantierId={chantierId}
+                userId={user?.id}
+                onQuoteCreated={async (quoteId, quoteTitle) => {
+                    await createNode('quote', quoteTitle, { devis_id: quoteId })
+                    await fetchAllData(false)
+                }}
+            />
+
             <NodeDataModal
-                isOpen={!!dataModalNode}
+                isOpen={Boolean(dataModalNode)}
                 onClose={() => setDataModalNode(null)}
                 node={dataModalNode}
-                onSave={handleNodeDataSave}
+                devisList={devisList}
+                facturesList={facturesList}
+                onSave={handleSaveNodeData}
+                onResetExecution={handleResetNodeExecution}
             />
 
-            {/* Logs Modal */}
             <LogsModal
                 isOpen={isLogsOpen}
                 onClose={() => setIsLogsOpen(false)}
                 chantierId={chantierId}
             />
 
-            {/* Template Modals */}
             <SaveTemplateModal
                 isOpen={isSaveTemplateOpen}
                 onClose={() => setIsSaveTemplateOpen(false)}
-                nodes={nodes}
-                edges={edges}
+                nodes={dbNodes}
+                edges={dbEdges}
+                onSaved={(name) => showToast('success', `Modèle "${name}" sauvegardé !`)}
             />
 
             <TemplateListModal
                 isOpen={isLoadTemplateOpen}
                 onClose={() => setIsLoadTemplateOpen(false)}
                 chantierId={chantierId}
+                onLoaded={async () => {
+                    await fetchAllData(true)
+                    emitGraphReload()
+                    showToast('success', 'Modèle chargé avec succès !')
+                }}
             />
 
-            {/* NEW: Linked Quote Creation Modal */}
-            <NewNodeQuoteModal
-                isOpen={isQuoteModalOpen}
-                onClose={() => setIsQuoteModalOpen(false)}
+            <ShareTrackingModal
+                isOpen={isShareOpen}
+                onClose={() => setIsShareOpen(false)}
                 chantierId={chantierId}
-                onQuoteCreated={handleQuoteCreated}
+                initialEnabled={shareEnabled}
+                initialToken={shareToken}
+                nodes={dbNodes}
+                onShareChanged={(enabled, token) => {
+                    setShareEnabled(enabled)
+                    setShareToken(token)
+                    showToast(
+                        enabled ? 'success' : 'info',
+                        enabled ? 'Portail de suivi client activé !' : 'Portail de suivi désactivé.'
+                    )
+                }}
             />
         </div>
+    )
+}
+
+export default function SuiviGraph({ chantierId, user }: { chantierId: string; user: any }) {
+    return (
+        <ReactFlowProvider>
+            <SuiviGraphCanvas chantierId={chantierId} user={user} />
+        </ReactFlowProvider>
     )
 }

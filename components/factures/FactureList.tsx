@@ -13,6 +13,7 @@ import { usePersistentViewMode } from '@/hooks/usePersistentViewMode'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import { fetchFacturesAction } from '@/app/actions/factures'
 import StatusBadge from '@/components/ui/StatusBadge'
+import { DataTableShell, TABLE_STYLES } from '@/components/ui/DataTable'
 import { useConfirm } from '@/components/ui/ConfirmProvider'
 
 export default function FactureList({ initialFactures, companySettings }: { initialFactures: any[], companySettings: any }) {
@@ -192,129 +193,141 @@ export default function FactureList({ initialFactures, companySettings }: { init
             <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-6 space-y-4">
                 {/* Grid / List via viewMode */}
                 {viewMode === 'list' ? (
-                    // TABLE VIEW
-                    <div className="overflow-hidden rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#131B2A] shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none">
-                        <table className="w-full text-left text-sm text-slate-600 dark:text-slate-300">
-                            <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-[#0E1524] text-xs uppercase text-slate-500 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800">
-                            <tr>
-                                <th className="px-6 py-4 font-semibold">Référence</th>
-                                <th className="px-6 py-4 font-semibold">Client</th>
-                                <th className="px-6 py-4 font-semibold">Chantier</th>
-                                <th className="px-6 py-4 font-semibold">Date d'émission</th>
-                                <th className="px-6 py-4 font-semibold text-right">Montant TTC</th>
-                                <th className="px-6 py-4 font-semibold text-right">Statut</th>
-                                <th className="px-6 py-4 font-semibold text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                            {filteredFactures.map((facture) => (
-                                <tr key={facture.id} className={`transition-colors hover:bg-slate-50/80 dark:hover:bg-[#162032] ${facture.deleted_at ? 'opacity-50' : ''}`}>
-                                    <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">
-                                        <div className="flex items-center gap-2">
-                                            <FileCheck size={16} className={facture.deleted_at ? "text-slate-400 dark:text-slate-500" : "text-indigo-600 dark:text-indigo-400"} />
-                                            <span className="font-mono text-xs text-slate-800 dark:text-slate-200">{facture.reference || 'Sans Ref'}</span>
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4 text-slate-800 dark:text-slate-200 font-medium hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
-                                        <div className="flex items-center gap-2">
-                                            <User size={14} className="text-slate-400 dark:text-slate-500" />
-                                            {facture.chantiers?.clients?.name || 'Client supprimé'}
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4 text-slate-500 dark:text-slate-400 font-medium">
-                                        {facture.chantiers?.name || '-'}
-                                    </td>
-                                    <td className="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs">
-                                        {new Date(facture.date_emission).toLocaleDateString()}
-                                    </td>
-                                    <td className="px-6 py-4 text-right font-black text-slate-900 dark:text-white">
-                                        {facture.total_ttc ? `${Number(facture.total_ttc).toFixed(2)} €` : '-'}
-                                    </td>
-                                    <td className="px-6 py-4 text-right">
-                                        <StatusBadge status={facture.status || 'en_attente'} />
-                                    </td>
-                                    <td className="px-6 py-4 text-right">
-                                        <div className="flex items-center justify-end gap-2">
-                                            {facture.deleted_at ? (
-                                                <>
-                                                    <button
-                                                        onClick={() => handleRestore(facture.id)}
-                                                        className="p-1.5 rounded-lg text-green-600 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-500/10"
-                                                        title="Restaurer"
-                                                    >
-                                                        <RotateCcw size={16} />
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleDelete(facture.id, true)}
-                                                        className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
-                                                        title="Supprimer définitivement"
-                                                    >
-                                                        <Trash2 size={16} />
-                                                    </button>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <button
-                                                        onClick={async () => {
-                                                            try {
-                                                                await generateFacturePDF(facture, companySettings)
-                                                            } catch (e: any) {
-                                                                console.error("Erreur PDF:", e)
-                                                                alert("Erreur lors de la génération du PDF")
-                                                            }
-                                                        }}
-                                                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg dark:text-blue-400 dark:hover:bg-blue-500/10"
-                                                        title="Télécharger PDF"
-                                                    >
-                                                        <Download size={16} />
-                                                    </button>
-                                                    <button
-                                                        onClick={async () => {
-                                                            const client = facture.chantiers?.clients
-                                                            let email = client?.billing_email || client?.email
-                                                            if (!email) {
-                                                                const manualEmail = prompt("Aucun email trouvé pour ce client. Saisissez l'email :")
-                                                                if (!manualEmail) return
-                                                                email = manualEmail
-                                                            } else {
-                                                                const ok = await confirm({
-                                                                    title: "Envoyer la facture par email ?",
-                                                                    message: `Êtes-vous sûr de vouloir envoyer cette facture par email à l'adresse suivante :\n${email} ?`,
-                                                                    confirmText: "Oui, envoyer",
-                                                                    cancelText: "Non, annuler",
-                                                                    variant: "info"
-                                                                })
-                                                                if (!ok) return
-                                                            }
-                                                            const pdfBase64 = (await generateFacturePDF(facture, companySettings, true)) as string
-                                                            // @ts-ignore
-                                                            const res = await sendFactureEmail(facture, email, pdfBase64)
-                                                            if (res?.success) {
-                                                                alert(res.simulated ? "Email simulé (voir console) !" : "Email envoyé !")
-                                                            } else {
-                                                                alert("Erreur : " + res?.error)
-                                                            }
-                                                        }}
-                                                        className="p-1.5 text-orange-600 hover:bg-orange-50 rounded-lg dark:text-orange-400 dark:hover:bg-orange-500/10"
-                                                        title="Envoyer par email"
-                                                    >
-                                                        <Mail size={16} />
-                                                    </button>
-                                                    <Link href={`/dashboard/factures/${facture.id}/edit`} className="p-1.5 text-purple-600 hover:bg-purple-50 rounded-lg dark:text-purple-400 dark:hover:bg-purple-500/10">
-                                                        <Eye size={16} />
-                                                    </Link>
-                                                    <button onClick={() => handleDelete(facture.id)} className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg dark:text-red-400 dark:hover:bg-red-500/10">
-                                                        <Trash2 size={16} />
-                                                    </button>
-                                                </>
-                                            )}
-                                        </div>
-                                    </td>
+                    // TABLE VIEW (Unified KOTA DataTable)
+                    <DataTableShell>
+                        <table className={TABLE_STYLES.table}>
+                            <thead className={TABLE_STYLES.thead}>
+                                <tr>
+                                    <th className={TABLE_STYLES.th}>Référence</th>
+                                    <th className={TABLE_STYLES.th}>Client</th>
+                                    <th className={TABLE_STYLES.th}>Chantier</th>
+                                    <th className={TABLE_STYLES.th}>Date d'émission</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Montant TTC</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Statut</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Actions</th>
                                 </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
+                            </thead>
+                            <tbody className={TABLE_STYLES.tbody}>
+                                {filteredFactures.map((facture) => (
+                                    <tr key={facture.id} className={`${TABLE_STYLES.tr} ${facture.deleted_at ? 'opacity-50' : ''}`}>
+                                        <td className={TABLE_STYLES.td}>
+                                            <Link href={`/dashboard/factures/${facture.id}/edit`} className="flex items-center gap-3">
+                                                <div className={`${TABLE_STYLES.iconBadge} ${facture.deleted_at ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-900/50'}`}>
+                                                    <FileCheck size={16} />
+                                                </div>
+                                                <span className={TABLE_STYLES.refPill}>{facture.reference || 'Sans Ref'}</span>
+                                            </Link>
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} font-semibold text-slate-800 dark:text-slate-200`}>
+                                            <div className="flex items-center gap-2">
+                                                <User size={14} className="text-slate-400 dark:text-slate-500 shrink-0" />
+                                                <span>{facture.chantiers?.clients?.name || 'Client supprimé'}</span>
+                                            </div>
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-slate-500 dark:text-slate-400`}>
+                                            <span className="truncate block max-w-[180px]">{facture.chantiers?.name || '—'}</span>
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-xs font-mono text-slate-500 dark:text-slate-400`}>
+                                            {new Date(facture.date_emission).toLocaleDateString('fr-FR')}
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-right`}>
+                                            <span className={TABLE_STYLES.amount}>
+                                                {facture.total_ttc ? `${Number(facture.total_ttc).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : '—'}
+                                            </span>
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-right`}>
+                                            <StatusBadge status={facture.status || 'en_attente'} />
+                                        </td>
+                                        <td className={`${TABLE_STYLES.td} text-right`}>
+                                            <div className="flex items-center justify-end gap-1">
+                                                {facture.deleted_at ? (
+                                                    <>
+                                                        <button
+                                                            onClick={() => handleRestore(facture.id)}
+                                                            className={`${TABLE_STYLES.actionBtn} text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/10`}
+                                                            title="Restaurer"
+                                                        >
+                                                            <RotateCcw size={15} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleDelete(facture.id, true)}
+                                                            className={`${TABLE_STYLES.actionBtn} text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10`}
+                                                            title="Supprimer définitivement"
+                                                        >
+                                                            <Trash2 size={15} />
+                                                        </button>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <button
+                                                            onClick={async () => {
+                                                                try {
+                                                                    await generateFacturePDF(facture, companySettings)
+                                                                } catch (e: any) {
+                                                                    console.error("Erreur PDF:", e)
+                                                                    alert("Erreur lors de la génération du PDF")
+                                                                }
+                                                            }}
+                                                            className={`${TABLE_STYLES.actionBtn} text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/10`}
+                                                            title="Télécharger PDF"
+                                                        >
+                                                            <Download size={15} />
+                                                        </button>
+                                                        <button
+                                                            onClick={async () => {
+                                                                const client = facture.chantiers?.clients
+                                                                let email = client?.billing_email || client?.email
+                                                                if (!email) {
+                                                                    const manualEmail = prompt("Aucun email trouvé pour ce client. Saisissez l'email :")
+                                                                    if (!manualEmail) return
+                                                                    email = manualEmail
+                                                                } else {
+                                                                    const ok = await confirm({
+                                                                        title: "Envoyer la facture par email ?",
+                                                                        message: `Êtes-vous sûr de vouloir envoyer cette facture par email à l'adresse suivante :\n${email} ?`,
+                                                                        confirmText: "Oui, envoyer",
+                                                                        cancelText: "Non, annuler",
+                                                                        variant: "info"
+                                                                    })
+                                                                    if (!ok) return
+                                                                }
+                                                                const pdfBase64 = (await generateFacturePDF(facture, companySettings, true)) as string
+                                                                // @ts-ignore
+                                                                const res = await sendFactureEmail(facture, email, pdfBase64)
+                                                                if (res?.success) {
+                                                                    alert(res.simulated ? "Email simulé (voir console) !" : "Email envoyé !")
+                                                                } else {
+                                                                    alert("Erreur : " + res?.error)
+                                                                }
+                                                            }}
+                                                            className={`${TABLE_STYLES.actionBtn} text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-500/10`}
+                                                            title="Envoyer par email"
+                                                        >
+                                                            <Mail size={15} />
+                                                        </button>
+                                                        <Link
+                                                            href={`/dashboard/factures/${facture.id}/edit`}
+                                                            className={`${TABLE_STYLES.actionBtn} text-slate-500 dark:text-slate-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-600 dark:hover:text-indigo-400`}
+                                                            title="Ouvrir"
+                                                        >
+                                                            <Eye size={15} />
+                                                        </Link>
+                                                        <button
+                                                            onClick={() => handleDelete(facture.id)}
+                                                            className={`${TABLE_STYLES.actionBtn} text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600`}
+                                                            title="Mettre à la corbeille"
+                                                        >
+                                                            <Trash2 size={15} />
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </DataTableShell>
             ) : (
                 // GRID VIEW
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

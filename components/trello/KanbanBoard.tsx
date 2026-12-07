@@ -1,10 +1,9 @@
-'use client'
+﻿'use client'
 
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { FileText, Receipt, HardHat, Mail, Calendar, MessageSquare, Layout, Check, Clock, Play, CircleDashed, Camera, ClipboardCheck, Package, MapPin, Palette, Sparkles, Settings, Plus } from 'lucide-react'
-import { createClient } from '@/utils/supabase/client'
-import { triggerNodeAutomation } from '@/app/actions/triggerNodeAutomation'
+import { updateKanbanNodeStatus } from '@/app/actions/workflowEngine'
 import { Badge } from '@/components/ui/Badge'
 
 type Node = {
@@ -65,18 +64,17 @@ export default function KanbanBoard({ nodes: initialNodes }: { nodes: any[] }) {
     const doneNodes = nodes.filter(n => n.status === 'done')
 
     const moveNodeToDone = async (node: Node) => {
-        // Optimistic
+        const previous = nodes
         setNodes(nodes.map(n => n.id === node.id ? { ...n, status: 'done' } : n))
-        // DB & Auto
-        const supabase = createClient()
-        await supabase.from('chantier_nodes').update({ status: 'done' }).eq('id', node.id)
-        await triggerNodeAutomation(node.id, node.chantier_id)
+        const res = await updateKanbanNodeStatus(node.id, node.chantier_id, 'done')
+        if (!res?.success) setNodes(previous)
     }
 
     const moveNodeToPending = async (node: Node) => {
+        const previous = nodes
         setNodes(nodes.map(n => n.id === node.id ? { ...n, status: 'pending' } : n))
-        const supabase = createClient()
-        await supabase.from('chantier_nodes').update({ status: 'pending' }).eq('id', node.id)
+        const res = await updateKanbanNodeStatus(node.id, node.chantier_id, 'pending')
+        if (!res?.success) setNodes(previous)
     }
 
     return (
@@ -88,7 +86,7 @@ export default function KanbanBoard({ nodes: initialNodes }: { nodes: any[] }) {
                     {/* Header */}
                     <div className="shrink-0 p-4 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between bg-slate-50/80 dark:bg-[#0E1524]">
                         <div className="flex items-center gap-3">
-                            <h2 className="font-bold text-slate-800 dark:text-slate-100 tracking-wide text-sm">À Faire</h2>
+                            <h2 className="font-bold text-slate-800 dark:text-slate-100 tracking-wide text-sm">Ã€ Faire</h2>
                             <span className="flex items-center justify-center h-5 min-w-[20px] px-2 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-900/50 text-[10px] font-bold text-indigo-700 dark:text-indigo-400">
                                 {pendingNodes.length}
                             </span>
@@ -138,7 +136,7 @@ export default function KanbanBoard({ nodes: initialNodes }: { nodes: any[] }) {
                         {/* Empty State */}
                         {pendingNodes.length === 0 && (
                             <div className="h-28 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500 text-sm italic">
-                                Tout est fait ! 👏
+                                Tout est fait ! ðŸ‘
                             </div>
                         )}
 
@@ -150,12 +148,12 @@ export default function KanbanBoard({ nodes: initialNodes }: { nodes: any[] }) {
                     </div>
                 </div>
 
-                {/* COLUMN 2: TERMINÉ */}
+                {/* COLUMN 2: TERMINÃ‰ */}
                 <div className="flex-1 min-w-[340px] max-w-md flex flex-col h-full bg-white/95 dark:bg-[#131B2A] border border-slate-200/80 dark:border-slate-800 rounded-[28px] shadow-[0_12px_35px_rgba(0,0,0,0.03)] dark:shadow-none overflow-hidden backdrop-blur-md opacity-90 hover:opacity-100 transition-opacity">
                     {/* Header */}
                     <div className="shrink-0 p-4 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between bg-slate-50/80 dark:bg-[#0E1524]">
                         <div className="flex items-center gap-3">
-                            <h2 className="font-bold text-slate-800 dark:text-slate-100 tracking-wide text-sm">Terminé</h2>
+                            <h2 className="font-bold text-slate-800 dark:text-slate-100 tracking-wide text-sm">TerminÃ©</h2>
                             <span className="flex items-center justify-center h-5 min-w-[20px] px-2 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-100 dark:border-emerald-900/50 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
                                 {doneNodes.length}
                             </span>

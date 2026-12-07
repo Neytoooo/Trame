@@ -6,13 +6,14 @@ import {
     Plus, Trash2, Save, Calculator, Loader2, FileText, ChevronRight,
     Layout, GripVertical, Wallet, Calendar, Sliders, FolderPlus,
     Building2, UserCheck, ShieldCheck, CheckCircle2, Tag, FileDown,
-    Image as ImageIcon, ArrowUp, ArrowDown, Upload, Box, BookmarkPlus
+    Image as ImageIcon, ArrowUp, ArrowDown, Upload, Box, BookmarkPlus, PenTool
 } from 'lucide-react'
 import ArticleSelector from './ArticleSelector'
 import CalculatorPopover from './CalculatorPopover'
 import DevisLineDetailModal, { DevisLineData } from './DevisLineDetailModal'
 import DevisPdfExportModal from './DevisPdfExportModal'
 import ImportToLibraryModal from './ImportToLibraryModal'
+import SendSignatureModal, { type DevisSignatureRecord } from './SendSignatureModal'
 import { saveDevis, deleteDevisItem } from '@/app/actions/devis'
 import { generateCustomDevisPDF } from '@/utils/generatePdf'
 import { DevisPdfColumnConfig } from '@/types/pdfExport'
@@ -59,7 +60,8 @@ export default function DevisEditor({
     reference,
     dateEmission,
     chantierName,
-    client
+    client,
+    initialSignature = null
 }: {
     initialItems: DevisItem[],
     devisId: string,
@@ -69,7 +71,8 @@ export default function DevisEditor({
     reference?: string,
     dateEmission?: string,
     chantierName?: string,
-    client?: any
+    client?: any,
+    initialSignature?: DevisSignatureRecord | null
 }) {
     const confirm = useConfirm()
     const [items, setItems] = useState<DevisItem[]>(initialItems)
@@ -430,6 +433,8 @@ export default function DevisEditor({
     const acompteMontant = (totalTTC * acomptePct) / 100
 
     const [isPdfModalOpen, setIsPdfModalOpen] = useState(false)
+    const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false)
+    const [signatureInfo, setSignatureInfo] = useState<DevisSignatureRecord | null>(initialSignature)
 
     const handleGenerateCustomPdf = async (pdfConfig: DevisPdfColumnConfig) => {
         const devisData = {
@@ -440,6 +445,7 @@ export default function DevisEditor({
             date_emission: dateEmission,
             total_ht: totalHT,
             total_ttc: totalTTC,
+            signature: signatureInfo,
             devis_items: items,
             chantiers: {
                 name: chantierName,
@@ -510,6 +516,28 @@ export default function DevisEditor({
                 onClose={() => setIsPdfModalOpen(false)}
                 onGenerate={handleGenerateCustomPdf}
                 devisReference={reference || name || 'BTP'}
+            />
+
+            <SendSignatureModal
+                isOpen={isSignatureModalOpen}
+                onClose={() => setIsSignatureModalOpen(false)}
+                devisId={devisId}
+                devisReference={reference || name}
+                clientName={client?.name}
+                clientEmail={client?.email || client?.billing_email}
+                signature={signatureInfo}
+                onBeforeSend={async () => {
+                    if (signatureInfo?.status !== 'signed') {
+                        await handleSave(initialStatus === 'brouillon' ? 'en_attente' : undefined)
+                    }
+                }}
+                onSignatureUpdated={(token) => {
+                    setSignatureInfo((prev) => ({
+                        ...(prev || { id: 'pending', devis_id: devisId, status: 'pending' }),
+                        token,
+                        status: prev?.status === 'signed' ? 'signed' : 'pending',
+                    }))
+                }}
             />
 
             {/* --- LAYOUT SCINDÉ GAUCHE / DROITE (100% de la hauteur, sans scroll global) --- */}
@@ -1316,6 +1344,17 @@ export default function DevisEditor({
                                 Approbation
                             </PillButton>
                         </div>
+
+                        <PillButton
+                            onClick={() => setIsSignatureModalOpen(true)}
+                            variant={signatureInfo?.status === 'signed' ? 'success' : 'primary'}
+                            icon={signatureInfo?.status === 'signed' ? <ShieldCheck size={13} /> : <PenTool size={13} />}
+                            className="w-full text-xs py-1.5"
+                        >
+                            {signatureInfo?.status === 'signed'
+                                ? 'Devis sign? ? Voir le certificat'
+                                : 'Signature ?lectronique client'}
+                        </PillButton>
 
                         <PillButton
                             onClick={() => setIsPdfModalOpen(true)}

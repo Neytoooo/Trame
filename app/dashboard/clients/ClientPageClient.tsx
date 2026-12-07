@@ -8,6 +8,7 @@ import ImportHelpButton from '@/components/dashboard/ImportHelpButton'
 import FilterBar from '@/components/dashboard/FilterBar'
 import ViewToggle from '@/components/ui/ViewToggle'
 import PillButton from '@/components/ui/PillButton'
+import { DataTableShell, TABLE_STYLES } from '@/components/ui/DataTable'
 import { usePersistentViewMode } from '@/hooks/usePersistentViewMode'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import { deleteClientAction, fetchClientsAction } from '@/app/actions/clients'
@@ -199,128 +200,105 @@ export default function ClientPageClient({ initialClients }: { initialClients: a
                         </div>
                     </div>
                 ) : viewMode === 'list' ? (
-                    /* --- 1. TABLE VIEW (Copie conforme du tableau de Factures) --- */
-                    <div className="overflow-hidden rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#131B2A] shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none">
-                        <table className="w-full text-left text-sm text-slate-600 dark:text-slate-300">
-                            <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-[#0E1524] text-xs uppercase text-slate-500 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800">
-                            <tr>
-                                <th className="px-6 py-4 font-semibold">Client / Entreprise</th>
-                                <th className="px-6 py-4 font-semibold">Type</th>
-                                <th className="px-6 py-4 font-semibold">Contact Direct</th>
-                                <th className="px-6 py-4 font-semibold">Localisation</th>
-                                <th className="px-6 py-4 font-semibold">Identifiant / SIRET</th>
-                                <th className="px-6 py-4 font-semibold text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                            {filteredClients.map((client) => {
-                                const initials = client.name
-                                    ? client.name.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()
-                                    : 'CL'
-
-                                return (
-                                    <tr
-                                        key={client.id}
-                                        className="transition-colors hover:bg-slate-50/80 dark:hover:bg-[#162032] group"
-                                    >
-                                        {/* Client / Entreprise */}
-                                        <td className="px-6 py-4">
-                                            <div className="flex items-center gap-3">
-                                                <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 shadow-xs border ${
+                    /* --- 1. TABLE VIEW (Unified KOTA DataTable) --- */
+                    <DataTableShell>
+                        <table className={TABLE_STYLES.table}>
+                            <thead className={TABLE_STYLES.thead}>
+                                <tr>
+                                    <th className={TABLE_STYLES.th}>Client / Entreprise</th>
+                                    <th className={TABLE_STYLES.th}>Type</th>
+                                    <th className={TABLE_STYLES.th}>Contact Direct</th>
+                                    <th className={TABLE_STYLES.th}>Localisation</th>
+                                    <th className={TABLE_STYLES.th}>SIRET</th>
+                                    <th className={`${TABLE_STYLES.th} text-right`}>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody className={TABLE_STYLES.tbody}>
+                                {filteredClients.map((client) => {
+                                    const initials = client.name
+                                        ? client.name.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()
+                                        : 'CL'
+                                    return (
+                                        <tr key={client.id} className={TABLE_STYLES.tr}>
+                                            <td className={TABLE_STYLES.td}>
+                                                <div className="flex items-center gap-3">
+                                                    <div className={`${TABLE_STYLES.iconBadge} font-bold text-xs ${
+                                                        client.type === 'professionnel'
+                                                            ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border-indigo-100 dark:border-indigo-900/50'
+                                                            : 'bg-purple-50 dark:bg-purple-950/50 text-purple-600 dark:text-purple-400 border-purple-100 dark:border-purple-900/50'
+                                                    }`}>
+                                                        {initials}
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <p className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate max-w-[240px]">
+                                                            {client.name}
+                                                        </p>
+                                                        <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate max-w-[240px]">
+                                                            {client.address_line1 || 'Adresse non renseignée'}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td className={TABLE_STYLES.td}>
+                                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
                                                     client.type === 'professionnel'
-                                                        ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border-indigo-100 dark:border-indigo-900/50'
-                                                        : 'bg-purple-50 dark:bg-purple-950/50 text-purple-600 dark:text-purple-400 border-purple-100 dark:border-purple-900/50'
+                                                        ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-900/50'
+                                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                                                 }`}>
-                                                    {initials}
-                                                </div>
-                                                <div className="min-w-0">
-                                                    <p className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                                                        {client.name}
-                                                    </p>
-                                                    <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">
-                                                        {client.address_line1 || 'Adresse non renseignée'}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        </td>
-
-                                        {/* Type */}
-                                        <td className="px-6 py-4">
-                                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                                                client.type === 'professionnel'
-                                                    ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-900/50'
-                                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                                            }`}>
-                                                <span className={`w-1.5 h-1.5 rounded-full ${client.type === 'professionnel' ? 'bg-blue-500' : 'bg-slate-400'}`} />
-                                                {client.type === 'professionnel' ? 'Entreprise' : 'Particulier'}
-                                            </span>
-                                        </td>
-
-                                        {/* Contact Direct */}
-                                        <td className="px-6 py-4">
-                                            <div className="space-y-1 text-xs">
-                                                {client.email && (
-                                                    <a
-                                                        href={`mailto:${client.email}`}
-                                                        className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                                                    >
-                                                        <Mail size={12} className="text-slate-400 shrink-0" />
-                                                        <span className="truncate max-w-[220px] font-medium">{client.email}</span>
-                                                    </a>
-                                                )}
-                                                {(client.phone_mobile || client.phone_fixe) && (
-                                                    <a
-                                                        href={`tel:${client.phone_mobile || client.phone_fixe}`}
-                                                        className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors font-medium"
-                                                    >
-                                                        <Phone size={12} className="text-slate-400 shrink-0" />
-                                                        <span>{client.phone_mobile || client.phone_fixe}</span>
-                                                    </a>
-                                                )}
-                                            </div>
-                                        </td>
-
-                                        {/* Localisation */}
-                                        <td className="px-6 py-4">
-                                            <div className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-medium">
-                                                <MapPin size={13} className="text-slate-400 dark:text-slate-500 shrink-0" />
-                                                <span>
-                                                    {client.city ? `${client.zip_code ? client.zip_code + ' ' : ''}${client.city}` : '-'}
+                                                    <span className={`w-1.5 h-1.5 rounded-full ${client.type === 'professionnel' ? 'bg-blue-500' : 'bg-slate-400'}`} />
+                                                    {client.type === 'professionnel' ? 'Entreprise' : 'Particulier'}
                                                 </span>
-                                            </div>
-                                        </td>
-
-                                        {/* Identifiant / SIRET */}
-                                        <td className="px-6 py-4 font-mono text-xs text-slate-500 dark:text-slate-400">
-                                            {client.siret || '-'}
-                                        </td>
-
-                                        {/* Actions (Exactement comme dans FactureList) */}
-                                        <td className="px-6 py-4 text-right">
-                                            <div className="flex items-center justify-end gap-1.5">
-                                                <button
-                                                    onClick={() => { setEditingClient(client); setIsModalOpen(true) }}
-                                                    className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg dark:text-slate-400 dark:hover:text-indigo-400 dark:hover:bg-slate-800 transition-all cursor-pointer"
-                                                    title="Modifier le client"
-                                                >
-                                                    <Edit size={16} />
-                                                </button>
-                                                <button
-                                                    onClick={() => handleDelete(client.id, client.name)}
-                                                    disabled={isProcessing === client.id}
-                                                    className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 transition-all cursor-pointer disabled:opacity-50"
-                                                    title="Supprimer le client"
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                )
-                            })}
-                        </tbody>
-                    </table>
-                </div>
+                                            </td>
+                                            <td className={TABLE_STYLES.td}>
+                                                <div className="space-y-0.5 text-xs">
+                                                    {client.email && (
+                                                        <a href={`mailto:${client.email}`} className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                                                            <Mail size={12} className="text-slate-400 shrink-0" />
+                                                            <span className="truncate max-w-[210px] font-medium">{client.email}</span>
+                                                        </a>
+                                                    )}
+                                                    {(client.phone_mobile || client.phone_fixe) && (
+                                                        <a href={`tel:${client.phone_mobile || client.phone_fixe}`} className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                                                            <Phone size={12} className="text-slate-400 shrink-0" />
+                                                            <span>{client.phone_mobile || client.phone_fixe}</span>
+                                                        </a>
+                                                    )}
+                                                </div>
+                                            </td>
+                                            <td className={TABLE_STYLES.td}>
+                                                <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 font-medium">
+                                                    <MapPin size={13} className="text-slate-400 shrink-0" />
+                                                    <span>{client.city ? `${client.zip_code ? client.zip_code + ' ' : ''}${client.city}` : '—'}</span>
+                                                </div>
+                                            </td>
+                                            <td className={TABLE_STYLES.td}>
+                                                {client.siret ? <span className={TABLE_STYLES.refPill}>{client.siret}</span> : <span className="text-slate-400">—</span>}
+                                            </td>
+                                            <td className={`${TABLE_STYLES.td} text-right`}>
+                                                <div className="flex items-center justify-end gap-1">
+                                                    <button
+                                                        onClick={() => { setEditingClient(client); setIsModalOpen(true) }}
+                                                        className={`${TABLE_STYLES.actionBtn} text-slate-500 dark:text-slate-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-600 dark:hover:text-indigo-400`}
+                                                        title="Modifier le client"
+                                                    >
+                                                        <Edit size={15} />
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleDelete(client.id, client.name)}
+                                                        disabled={isProcessing === client.id}
+                                                        className={`${TABLE_STYLES.actionBtn} text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 disabled:opacity-50`}
+                                                        title="Supprimer le client"
+                                                    >
+                                                        <Trash2 size={15} />
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    )
+                                })}
+                            </tbody>
+                        </table>
+                    </DataTableShell>
             ) : (
                 /* --- 2. GRID VIEW (Mêmes cartes Bento spacieuses que FactureList) --- */
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

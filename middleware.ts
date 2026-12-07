@@ -1,7 +1,7 @@
-import { type NextRequest, NextResponse } from 'next/server'
+﻿import { type NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
 
-// Redirections rapides d'accès direct (0ms, exécutées en amont sans toucher au réseau)
+// Redirections rapides d'accÃ¨s direct (0ms, exÃ©cutÃ©es en amont sans toucher au rÃ©seau)
 const rootShortcuts: Record<string, string> = {
     '/articles': '/dashboard/articles',
     '/annonces': '/dashboard/annonces',
@@ -68,12 +68,16 @@ function getSessionPayload(request: NextRequest) {
 export async function middleware(request: NextRequest) {
     const { pathname, searchParams } = request.nextUrl
 
-    // 1. Redirections d'alias instantanées (0ms)
+    // 1. Redirections d'alias instantanÃ©es (0ms)
     if (rootShortcuts[pathname]) {
         return NextResponse.redirect(new URL(rootShortcuts[pathname], request.url))
     }
 
-    // 2. Détection des requêtes de fond légères (Prefetch Next.js, Server Actions, payload RSC)
+    if (pathname.startsWith('/suivi') || pathname.startsWith('/signer')) {
+        return NextResponse.next({ request: { headers: request.headers } })
+    }
+
+    // 2. DÃ©tection des requÃªtes de fond lÃ©gÃ¨res (Prefetch Next.js, Server Actions, payload RSC)
     const isPrefetch = request.headers.get('next-router-prefetch') === '1' ||
         request.headers.get('purpose') === 'prefetch' ||
         searchParams.has('_rsc')
@@ -82,12 +86,12 @@ export async function middleware(request: NextRequest) {
     const allCookies = request.cookies.getAll()
     const hasAuthCookie = allCookies.some(c => c.name.startsWith('sb-') && c.name.includes('-auth-token'))
 
-    // Fast-path pour visiteur non-connecté sur /dashboard : 0ms sans appel réseau
+    // Fast-path pour visiteur non-connectÃ© sur /dashboard : 0ms sans appel rÃ©seau
     if (pathname.startsWith('/dashboard') && !hasAuthCookie) {
         return NextResponse.redirect(new URL('/', request.url))
     }
 
-    // Si c'est un prefetch de lien ou une Server Action et que le cookie est présent
+    // Si c'est un prefetch de lien ou une Server Action et que le cookie est prÃ©sent
     if ((isPrefetch || isAction) && hasAuthCookie) {
         return NextResponse.next({
             request: {
@@ -96,11 +100,11 @@ export async function middleware(request: NextRequest) {
         })
     }
 
-    // 3. Décodage local instantané du JWT pour éviter les 2.9s d'appel réseau distant Supabase
+    // 3. DÃ©codage local instantanÃ© du JWT pour Ã©viter les 2.9s d'appel rÃ©seau distant Supabase
     const sessionPayload = getSessionPayload(request)
     const isTokenValid = sessionPayload?.exp && (sessionPayload.exp * 1000) > Date.now() + 60000
 
-    // Si sur /dashboard et que le token est encore valide, on passe directement sans freeze réseau (0ms)
+    // Si sur /dashboard et que le token est encore valide, on passe directement sans freeze rÃ©seau (0ms)
     if (pathname.startsWith('/dashboard') && isTokenValid) {
         return NextResponse.next({
             request: {
@@ -109,12 +113,12 @@ export async function middleware(request: NextRequest) {
         })
     }
 
-    // Si sur l'accueil '/' et déjà connecté avec token valide, redirection directe sur le dashboard (0ms)
+    // Si sur l'accueil '/' et dÃ©jÃ  connectÃ© avec token valide, redirection directe sur le dashboard (0ms)
     if (pathname === '/' && isTokenValid) {
         return NextResponse.redirect(new URL('/dashboard', request.url))
     }
 
-    // Si sur l'accueil '/' et sans token valide, affichage immédiat de la page de connexion (0ms)
+    // Si sur l'accueil '/' et sans token valide, affichage immÃ©diat de la page de connexion (0ms)
     if (pathname === '/' && !hasAuthCookie) {
         return NextResponse.next({
             request: {
@@ -123,7 +127,7 @@ export async function middleware(request: NextRequest) {
         })
     }
 
-    // 4. Seul cas où on contacte le serveur distant Supabase : le token est expiré et doit être rafraîchi
+    // 4. Seul cas oÃ¹ on contacte le serveur distant Supabase : le token est expirÃ© et doit Ãªtre rafraÃ®chi
     let response = NextResponse.next({
         request: {
             headers: request.headers,
@@ -153,17 +157,17 @@ export async function middleware(request: NextRequest) {
         }
     )
 
-    // Rafraîchir la session uniquement lorsque le token était réellement expiré
+    // RafraÃ®chir la session uniquement lorsque le token Ã©tait rÃ©ellement expirÃ©
     const {
         data: { user },
     } = await supabase.auth.getUser()
 
-    // Protection des routes Dashboard si le token s'est avéré invalide après tentative de refresh
+    // Protection des routes Dashboard si le token s'est avÃ©rÃ© invalide aprÃ¨s tentative de refresh
     if (pathname.startsWith('/dashboard') && !user) {
         return NextResponse.redirect(new URL('/', request.url))
     }
 
-    // Redirection si reconnecté avec succès et sur la page d'accueil
+    // Redirection si reconnectÃ© avec succÃ¨s et sur la page d'accueil
     if (pathname === '/' && user) {
         return NextResponse.redirect(new URL('/dashboard', request.url))
     }

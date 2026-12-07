@@ -1,122 +1,137 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
 import { X, FileText, Loader2 } from 'lucide-react'
 import { createClient } from '@/utils/supabase/client'
-import { useRouter } from 'next/navigation'
 
 interface NewNodeQuoteModalProps {
     isOpen: boolean
     onClose: () => void
     chantierId: string
+    userId?: string
     onQuoteCreated: (quoteId: string, quoteTitle: string) => void
 }
 
-export default function NewNodeQuoteModal({ isOpen, onClose, chantierId, onQuoteCreated }: NewNodeQuoteModalProps) {
+export default function NewNodeQuoteModal({
+    isOpen,
+    onClose,
+    chantierId,
+    userId,
+    onQuoteCreated,
+}: NewNodeQuoteModalProps) {
     const [title, setTitle] = useState('')
     const [loading, setLoading] = useState(false)
-    const supabase = createClient()
-    const router = useRouter()
-
-    if (!isOpen) return null
+    const [errorMsg, setErrorMsg] = useState<string | null>(null)
+    const supabase = useMemo(() => createClient(), [])
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         if (!title.trim()) return
 
         setLoading(true)
+        setErrorMsg(null)
 
         try {
-            // 1. Create the Quote (Devis)
-            // Default status 'brouillon'
-            // We need a reference number, let's generate a temporary one or let DB handle it?
-            // Usually we want a reference like DEV-{Year}-{Count}.
-            // For simplicity here, let's just insert basic info and let database defaults/triggers handle reference if setup,
-            // OR generate a simple timestamp-based reference if needed locally.
-            // Let's assume there is a trigger or we generate one.
-            const ref = `DEV-${new Date().getFullYear()}-${Math.floor(Math.random() * 10000)}`
+            const ref = `DEV-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`
 
             const { data: newQuote, error } = await supabase
                 .from('devis')
                 .insert({
                     chantier_id: chantierId,
                     reference: ref,
-                    name: title,
+                    name: title.trim(),
                     status: 'brouillon',
-                    total_ht: 0
+                    total_ht: 0,
+                    ...(userId ? { created_by: userId } : {}),
                 })
                 .select()
                 .single()
 
             if (error) throw error
 
-            // 2. Callback
-            onQuoteCreated(newQuote.id, title)
+            onQuoteCreated(newQuote.id, title.trim())
+            setTitle('')
             onClose()
-
-        } catch (error) {
-            console.error("Error creating linked quote:", error)
-            alert("Erreur lors de la création du devis")
+        } catch (error: any) {
+            console.error('Error creating linked quote:', error)
+            setErrorMsg(error?.message || 'Erreur lors de la création du devis')
         } finally {
             setLoading(false)
         }
     }
 
     return (
-        <div className="fixed inset-0 z-[999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-            <div className="bg-[#0A0A0A] border border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-200">
-                {/* Header */}
-                <div className="flex items-center justify-between p-4 border-b border-white/5">
-                    <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                        <FileText className="text-blue-500" size={20} />
-                        Nouveau Devis
-                    </h3>
-                    <button
-                        onClick={onClose}
-                        className="text-gray-400 hover:text-white transition-colors"
+        <AnimatePresence>
+            {isOpen && (
+                <div
+                    className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+                    onClick={onClose}
+                >
+                    <motion.div
+                        initial={{ opacity: 0, scale: 0.95, y: 10 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="bg-white dark:bg-[#141720] border border-gray-200 dark:border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl"
                     >
-                        <X size={20} />
-                    </button>
+                        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-white/10">
+                            <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                                <FileText className="text-blue-500" size={18} />
+                                Nouveau Devis lié à l&apos;étape
+                            </h3>
+                            <button
+                                onClick={onClose}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+                            {errorMsg && (
+                                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-600 dark:text-red-400">
+                                    {errorMsg}
+                                </div>
+                            )}
+                            <div>
+                                <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">
+                                    Nom du devis
+                                </label>
+                                <input
+                                    type="text"
+                                    value={title}
+                                    onChange={(e) => setTitle(e.target.value)}
+                                    placeholder="ex: Menuiserie Extérieure"
+                                    className="w-full bg-gray-50 dark:bg-white/5 border border-gray-300 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 transition-all"
+                                    autoFocus
+                                />
+                                <p className="text-xs text-gray-500 mt-2">
+                                    Ce devis sera automatiquement rattaché à ce bloc du workflow (vous pourrez aussi le changer dans ⚙️).
+                                </p>
+                            </div>
+
+                            <div className="flex justify-end gap-3 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={onClose}
+                                    className="px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white transition-colors"
+                                >
+                                    Annuler
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={!title.trim() || loading}
+                                    className="flex items-center gap-2 px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-semibold shadow-lg shadow-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                                >
+                                    {loading && <Loader2 className="animate-spin" size={15} />}
+                                    Créer et Lier
+                                </button>
+                            </div>
+                        </form>
+                    </motion.div>
                 </div>
-
-                {/* Form */}
-                <form onSubmit={handleSubmit} className="p-6 space-y-6">
-                    <div>
-                        <label className="block text-sm font-medium text-gray-400 mb-2">
-                            Nom du devis
-                        </label>
-                        <input
-                            type="text"
-                            value={title}
-                            onChange={(e) => setTitle(e.target.value)}
-                            placeholder="ex: Menuiserie Extérieure"
-                            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all"
-                            autoFocus
-                        />
-                        <p className="text-xs text-gray-500 mt-2">
-                            Ce devis sera exclusivement lié à cette étape du workflow.
-                        </p>
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-2">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 text-sm font-medium text-gray-400 hover:text-white transition-colors"
-                        >
-                            Annuler
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={!title.trim() || loading}
-                            className="flex items-center gap-2 px-6 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-medium shadow-lg shadow-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                        >
-                            {loading ? <Loader2 className="animate-spin" size={16} /> : null}
-                            Créer et Lier
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+            )}
+        </AnimatePresence>
     )
 }

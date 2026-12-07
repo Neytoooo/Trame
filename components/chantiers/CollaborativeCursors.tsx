@@ -1,109 +1,59 @@
 'use client'
 
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { MousePointer2 } from 'lucide-react'
+import type { CursorData } from '@/hooks/useRealtimeGraph'
 
-// Colors for different users
-const CURSOR_COLORS = [
-    '#EF4444', // Red
-    '#F59E0B', // Amber
-    '#10B981', // Emerald
-    '#3B82F6', // Blue
-    '#8B5CF6', // Violet
-    '#EC4899', // Pink
-    '#06B6D4', // Cyan
-]
-
-type CursorData = {
-    x: number
-    y: number
-    userId: string
-    email: string
-    color: string
-    lastUpdate: number
+type CollaborativeCursorsProps = {
+    cursors: Record<string, CursorData>
+    viewport: { x: number; y: number; zoom: number }
 }
 
 export default function CollaborativeCursors({
     cursors,
-    presentUsers,
-    viewPos,
-}: {
-    cursors: Record<string, { x: number, y: number, color: string, email: string, userId: string, lastUpdate: number }>
-    presentUsers: any[]
-    viewPos: { x: number, y: number }
-}) {
-    const cursorList = Object.values(cursors)
-    if (presentUsers.length === 0 && cursorList.length === 0) return null
-
+    viewport,
+}: CollaborativeCursorsProps) {
     return (
-        <div className="pointer-events-none absolute inset-0 z-[100] overflow-hidden">
-            {/* AVATARS LIST (Top Right) */}
-            {presentUsers.length > 0 && (
-                <div className="absolute top-6 right-6 flex items-center -space-x-2 bg-black/50 p-2 rounded-full border border-white/10 backdrop-blur-md">
-                    {presentUsers.map((u: any, i) => (
-                        <div
-                            key={u.presence_ref || i}
-                            className="relative h-8 w-8 rounded-full border-2 border-black flex items-center justify-center text-xs font-bold text-white shadow-sm"
-                            style={{ backgroundColor: u.color || '#888' }}
-                            title={u.email}
-                        >
-                            {u.email?.[0]?.toUpperCase() || '?'}
-                        </div>
-                    ))}
-                </div>
-            )}
+        <div className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
+            {Object.values(cursors).map((cursor) => {
+                const screenX = cursor.x * viewport.zoom + viewport.x
+                const screenY = cursor.y * viewport.zoom + viewport.y
 
-            {/* CURSORS */}
-            <AnimatePresence>
-                {cursorList.map(cursor => (
-                    <Cursor
+                return (
+                    <motion.div
                         key={cursor.userId}
-                        cursor={cursor}
-                        viewPos={viewPos}
-                    />
-                ))}
-            </AnimatePresence>
+                        initial={{ opacity: 0, scale: 0.6 }}
+                        animate={{
+                            x: screenX,
+                            y: screenY,
+                            opacity: 1,
+                            scale: 1,
+                        }}
+                        transition={{
+                            type: 'spring',
+                            damping: 32,
+                            stiffness: 350,
+                            mass: 0.4,
+                        }}
+                        className="absolute top-0 left-0 flex flex-col items-start"
+                    >
+                        <MousePointer2
+                            size={18}
+                            className="-rotate-12 drop-shadow-md"
+                            style={{
+                                fill: cursor.color,
+                                color: '#ffffff',
+                            }}
+                        />
+                        <div
+                            className="ml-3 -mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold text-white shadow-md whitespace-nowrap"
+                            style={{ backgroundColor: cursor.color }}
+                        >
+                            {cursor.email?.split('@')[0] || 'Collaborateur'}
+                        </div>
+                    </motion.div>
+                )
+            })}
         </div>
-    )
-}
-
-function Cursor({ cursor, viewPos }: { cursor: CursorData, viewPos: { x: number, y: number } }) {
-    // Convert back from Grid to Screen/Container coordinates for rendering
-    // ScreenX = GridX + ViewPos.x
-    const screenX = cursor.x + viewPos.x
-    const screenY = cursor.y + viewPos.y
-
-    return (
-        <motion.div
-            initial={{ opacity: 0, scale: 0.5 }}
-            animate={{
-                x: screenX,
-                y: screenY,
-                opacity: 1,
-                scale: 1
-            }}
-            exit={{ opacity: 0, scale: 0.5 }}
-            transition={{
-                type: "spring",
-                damping: 30,
-                stiffness: 200,
-                mass: 0.5
-            }}
-            className="absolute top-0 left-0 flex flex-col items-start pointer-events-none"
-            style={{ willChange: 'transform' }}
-        >
-            <MousePointer2
-                size={20}
-                fill={cursor.color}
-                color={cursor.color} // Stroke color
-                className="transform -rotate-12" // Slight extra tilt if needed, Lucide icon is already tilted
-            />
-            <div
-                className="ml-4 -mt-2 px-2 py-0.5 rounded-full text-[10px] font-bold text-white shadow-md whitespace-nowrap"
-                style={{ backgroundColor: cursor.color }}
-            >
-                {cursor.email?.split('@')[0]}
-            </div>
-        </motion.div>
     )
 }
