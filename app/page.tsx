@@ -2,10 +2,10 @@
 
 import { createClient } from '@/utils/supabase/client'
 import { useState, useEffect } from 'react'
-import Image from 'next/image'
+import Link from 'next/link'
 import { CheckCircle2, ArrowRight, LayoutDashboard, ShieldAlert } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { checkEmailWhitelistedAction, recordUserLoginAction } from '@/app/actions/users'
+import { verifyAndFinalizeAuthenticatedLoginAction } from '@/app/actions/users'
 import InteractiveDotGrid from '@/components/ui/InteractiveDotGrid'
 import KotaSignatureLogo from '@/components/ui/KotaSignatureLogo'
 
@@ -36,55 +36,62 @@ export default function LoginPage() {
   // Connexion Google
   const handleGoogleLogin = async () => {
     setAuthError(null)
-    console.log('🚀 Tentative de connexion Google...')
-    console.log('📍 URL actuelle:', window.location.origin)
+    const safeOrigin = window.location.origin.replace('://0.0.0.0', '://localhost')
+    const redirectUrl = `${safeOrigin}/auth/callback`
 
-    const redirectUrl = `${window.location.origin}/auth/callback`
-    console.log('🔗 Redirect URL configurée:', redirectUrl)
-
-    const { data, error } = await supabase.auth.signInWithOAuth({
+    const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo: redirectUrl,
+        queryParams: {
+          prompt: 'select_account',
+        },
       },
     })
 
     if (error) {
-      console.error('❌ Erreur lors de signInWithOAuth:', error)
       setAuthError(`Erreur OAuth: ${error.message}`)
-    } else {
-      console.log('✅ Redirection OAuth initiée', data)
     }
   }
 
-  // Connexion Email
+  // Connexion Email (authentification d'abord pour passer RLS, puis vérification/provisionnement)
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     setAuthError(null)
 
-    // Vérification de la whitelist en amont
+    const { error } = await supabase.auth.signInWithPassword({ email, password })
+
+    if (error) {
+      const lower = (error.message || '').toLowerCase()
+      if (error.message === 'Invalid login credentials') {
+        setAuthError('Email ou mot de passe incorrect.')
+      } else if (lower.includes('email not confirmed')) {
+        setAuthError("Email non encore confirmé dans Supabase. Désactivez « Confirm email » dans Supabase → Authentication → Providers → Email ou cliquez sur le lien reçu.")
+      } else {
+        setAuthError(error.message)
+      }
+      setLoading(false)
+      return
+    }
+
     try {
-      const whitelistCheck = await checkEmailWhitelistedAction(email)
-      if (!whitelistCheck.isWhitelisted) {
-        setAuthError(whitelistCheck.message || "Cette adresse email n'est pas autorisée sur cet espace d'entreprise.")
+      const verification = await verifyAndFinalizeAuthenticatedLoginAction()
+      if (!verification.allowed) {
+        await supabase.auth.signOut().catch(() => {})
+        setAuthError(
+          verification.message ||
+            "Cette adresse email n'est pas autorisée sur cet espace d'entreprise."
+        )
         setLoading(false)
         return
       }
     } catch (err) {
-      console.warn('Vérification whitelist ignorée:', err)
+      console.warn('Vérification post-login ignorée:', err)
     }
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
-
-    if (error) {
-      setAuthError(error.message === 'Invalid login credentials' ? 'Email ou mot de passe incorrect.' : error.message)
-      setLoading(false)
-    } else {
-      await recordUserLoginAction(email)
-      router.refresh()
-      router.push('/dashboard')
-    }
+    router.refresh()
+    router.push('/dashboard')
   }
 
   return (
@@ -112,7 +119,7 @@ export default function LoginPage() {
                 </span>
               </h1>
               <p className="mt-4 text-[15px] leading-relaxed text-gray-400">
-                Devis IA, factures et suivi d'équipe en temps réel avec KOTA.
+                Devis IA, factures et suivi d&apos;équipe en temps réel avec KOTA.
               </p>
             </div>
           </div>
@@ -148,7 +155,7 @@ export default function LoginPage() {
 
           <div className="mb-8">
             <h2 className="text-2xl font-bold tracking-tight text-white">Bon retour parmi nous</h2>
-            <p className="mt-1 text-sm text-gray-400">Connectez-vous pour accéder à votre espace d'entreprise.</p>
+            <p className="mt-1 text-sm text-gray-400">Connectez-vous pour accéder à votre espace d&apos;entreprise.</p>
           </div>
 
           {/* Message d'erreur d'authentification ou whitelist */}
@@ -217,8 +224,24 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <p className="mt-8 text-center text-xs text-gray-500">
-            Plateforme à accès restreint. Les comptes doivent être préalablement enregistrés par un administrateur.
+          <div className="mt-6 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.07] p-3.5 text-center">
+            <p className="text-xs text-gray-300">
+              Nouvelle entreprise BTP ?{' '}
+              <Link
+                href="/signup"
+                className="font-semibold text-indigo-400 hover:text-indigo-300 underline underline-offset-2 transition-colors"
+              >
+                Créer votre espace (14 jours gratuits)
+              </Link>
+            </p>
+          </div>
+
+          <p className="mt-6 text-center text-xs text-gray-500">
+            <Link href="/legal/mentions-legales" className="hover:text-gray-300 transition-colors">Mentions légales</Link>
+            {' · '}
+            <Link href="/legal/cgu" className="hover:text-gray-300 transition-colors">CGU</Link>
+            {' · '}
+            <Link href="/legal/confidentialite" className="hover:text-gray-300 transition-colors">Confidentialité</Link>
           </p>
         </div>
       </div>

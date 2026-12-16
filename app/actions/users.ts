@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import type { UserRole, UserAccessStatus, AuthorizedUser } from '@/types/users'
 import { formatProfileName } from '@/types/users'
 import { getCurrentCompanyId } from '@/lib/company'
+import { ensureWorkspaceProvisionedForAuthenticatedUser } from '@/lib/onboardingProvision'
 import {
     getStoredUsers,
     getStoredUserByEmail,
@@ -223,6 +224,48 @@ export async function checkEmailWhitelistedAction(rawEmail: string): Promise<{
 /**
  * Enregistre la connexion d'un utilisateur et active son compte si en attente (invite -> actif)
  */
+/**
+ * À appeler APRÈS signInWithPassword() (session authentifiée active, RLS OK) :
+ * - Provisionne l'espace si nouveau dirigeant / base vierge
+ * - Vérifie l'autorisation (whitelist / statut)
+ * - Enregistre la connexion
+ */
+export async function verifyAndFinalizeAuthenticatedLoginAction(): Promise<{
+    allowed: boolean
+    message?: string
+}> {
+    const supabase = await createClient()
+    const {
+        data: { user },
+    } = await supabase.auth.getUser()
+
+    if (!user?.email) {
+        return { allowed: false, message: 'Session introuvable après connexion.' }
+    }
+
+    const email = user.email.trim().toLowerCase()
+
+    // 1. Auto-provisionner si nouveau dirigeant (/signup), propriétaire ou base vierge
+    await ensureWorkspaceProvisionedForAuthenticatedUser(supabase, user)
+
+    // 2. Vérifier l'autorisation avec la session authentifiée
+    const roleInfo = await getCurrentUserRoleAction(email)
+    if (!roleInfo.isAuthorized) {
+        await supabase.auth.signOut().catch(() => {})
+        return {
+            allowed: false,
+            message:
+                roleInfo.status === 'suspendu'
+                    ? "Votre accès à cet espace d'entreprise a été suspendu par l'administrateur."
+                    : `L'adresse email "${email}" n'est pas autorisée sur cet espace d'entreprise. Demandez une invitation à votre administrateur ou créez votre propre espace.`,
+        }
+    }
+
+    // 3. Enregistrer la connexion
+    await recordUserLoginAction(email)
+    return { allowed: true }
+}
+
 export async function recordUserLoginAction(rawEmail: string): Promise<void> {
     const email = (rawEmail || '').trim().toLowerCase()
     if (!email) return
@@ -330,6 +373,33 @@ export async function addAuthorizedUserAction(payload: {
     const supabase = await createClient()
     const { data: { user: currentUser } } = await supabase.auth.getUser()
     const companyId = await getCurrentCompanyId(supabase)
+
+    // Vérification du quota max_users du forfait de l'entreprise
+    try {
+        let maxUsers = 5
+        if (companyId && companyId.length === 36) {
+            const { data: comp } = await supabase
+                .from('companies')
+                .select('max_users')
+                .eq('id', companyId)
+                .maybeSingle()
+            if (typeof comp?.max_users === 'number' && comp.max_users > 0) {
+                maxUsers = comp.max_users
+            }
+        }
+        const existingListRes = await getAuthorizedUsersAction()
+        const activeCount = (existingListRes.users || []).filter(
+            (u) => u.status !== 'suspendu'
+        ).length
+        if (activeCount >= maxUsers) {
+            return {
+                success: false,
+                error: `Quota d'utilisateurs atteint (${activeCount}/${maxUsers} collaborateurs inclus dans votre forfait). Passez à l'offre supérieure dans Abonnement & Offres.`,
+            }
+        }
+    } catch {
+        // non bloquant si migration billing pas encore exécutée
+    }
 
     const basePayload: any = {
         email,
