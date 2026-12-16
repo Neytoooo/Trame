@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { DepotPhoto, DepotPhotoCategory } from '../types/depot'
 import { getKotaApiUrl } from '../config/env'
+import { getAuthHeaders } from './authService'
 
 const STORAGE_DEPOT_KEY = '@kota_mobile_depot_photos'
 const STORAGE_DEVIS_KEY = '@kota_created_devis'
@@ -22,7 +23,7 @@ async function saveLocalDepotPhoto(photo: DepotPhoto) {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_DEPOT_KEY)
     const list: DepotPhoto[] = raw ? JSON.parse(raw) : []
-    const updated = [photo, ...list.filter(p => p.id !== photo.id)].slice(0, 30)
+    const updated = [photo, ...list.filter((p) => p.id !== photo.id)].slice(0, 30)
     await AsyncStorage.setItem(STORAGE_DEPOT_KEY, JSON.stringify(updated))
   } catch {
     // Non-bloquant
@@ -42,18 +43,21 @@ export async function getLocalDepotPhotos(): Promise<DepotPhoto[]> {
 }
 
 /**
- * Récupère les numéros de devis récents pour l'auto-complétion rapide
+ * Récupère les numéros de devis récents de l'entreprise connectée
  */
-export async function getRecentDevisReferences(): Promise<Array<{ reference: string; label: string }>> {
+export async function getRecentDevisReferences(): Promise<
+  Array<{ reference: string; label: string }>
+> {
   const references: Array<{ reference: string; label: string }> = []
   const seenRefs = new Set<string>()
 
-  // 1. Depuis l'API KOTA
+  // 1. Depuis l'API KOTA (authentifié par entreprise)
   try {
-    const kotaApiUrl = await getKotaApiUrl()
-    const res = await fetch(`${kotaApiUrl}/api/mobile/devis`, {
-      headers: { 'Bypass-Tunnel-Reminder': 'true' }
-    })
+    const [kotaApiUrl, headers] = await Promise.all([
+      getKotaApiUrl(),
+      getAuthHeaders(),
+    ])
+    const res = await fetch(`${kotaApiUrl}/api/mobile/devis`, { headers })
     if (res.ok) {
       const data = await res.json()
       if (data.success && Array.isArray(data.devis)) {
@@ -62,7 +66,7 @@ export async function getRecentDevisReferences(): Promise<Array<{ reference: str
             seenRefs.add(d.reference)
             references.push({
               reference: d.reference,
-              label: `${d.reference} (${d.clientName || d.chantierName || 'Devis'})`
+              label: `${d.reference} (${d.clientName || d.chantierName || 'Devis'})`,
             })
           }
         })
@@ -82,7 +86,7 @@ export async function getRecentDevisReferences(): Promise<Array<{ reference: str
           seenRefs.add(d.reference)
           references.push({
             reference: d.reference,
-            label: `${d.reference} (${d.clientName || 'Mobile'})`
+            label: `${d.reference} (${d.clientName || 'Mobile'})`,
           })
         }
       })
@@ -95,14 +99,17 @@ export async function getRecentDevisReferences(): Promise<Array<{ reference: str
 }
 
 /**
- * Envoie une photo prise avec le smartphone vers le Dépôt KOTA Web
+ * Envoie une photo prise avec le smartphone vers le Dépôt de l'entreprise connectée sur KOTA Web
  */
 export async function uploadPhotoToDepot(params: UploadPhotoParams): Promise<{
   success: boolean
   photo?: DepotPhoto
   error?: string
 }> {
-  const kotaApiUrl = await getKotaApiUrl()
+  const [kotaApiUrl, headers] = await Promise.all([
+    getKotaApiUrl(),
+    getAuthHeaders({ 'Content-Type': 'application/json' }),
+  ])
 
   const payload = {
     imageBase64: params.imageBase64,
@@ -112,7 +119,7 @@ export async function uploadPhotoToDepot(params: UploadPhotoParams): Promise<{
     notes: params.notes?.trim() || undefined,
     clientName: params.clientName?.trim() || undefined,
     chantierName: params.chantierName?.trim() || undefined,
-    deviceInfo: 'Samsung S25+ (KOTA Mobile)'
+    deviceInfo: 'KOTA Mobile',
   }
 
   try {
@@ -121,12 +128,9 @@ export async function uploadPhotoToDepot(params: UploadPhotoParams): Promise<{
 
     const res = await fetch(`${kotaApiUrl}/api/mobile/depot`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Bypass-Tunnel-Reminder': 'true'
-      },
+      headers,
       body: JSON.stringify(payload),
-      signal: controller.signal
+      signal: controller.signal,
     })
 
     clearTimeout(timeout)
@@ -140,9 +144,9 @@ export async function uploadPhotoToDepot(params: UploadPhotoParams): Promise<{
     }
 
     const errData = await res.json().catch(() => ({}))
-    throw new Error(errData.error || 'Erreur lors de l\'enregistrement')
+    throw new Error(errData.error || "Erreur lors de l'enregistrement")
   } catch (err: any) {
-    // Tentative de récupération automatique du dernier tunnel cloud en direct (auto-guérison)
+    // Tentative de récupération automatique du dernier tunnel cloud en direct
     try {
       const freshKotaUrl = await getKotaApiUrl(true)
       if (freshKotaUrl && freshKotaUrl !== kotaApiUrl) {
@@ -150,12 +154,9 @@ export async function uploadPhotoToDepot(params: UploadPhotoParams): Promise<{
         const retryTimeout = setTimeout(() => retryController.abort(), 20000)
         const retryRes = await fetch(`${freshKotaUrl}/api/mobile/depot`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Bypass-Tunnel-Reminder': 'true'
-          },
+          headers,
           body: JSON.stringify(payload),
-          signal: retryController.signal
+          signal: retryController.signal,
         })
         clearTimeout(retryTimeout)
         if (retryRes.ok) {
@@ -180,10 +181,12 @@ export async function uploadPhotoToDepot(params: UploadPhotoParams): Promise<{
       chantier_name: params.chantierName || 'Chantier',
       client_name: params.clientName || 'Client',
       category: params.category,
-      image_url: params.imageBase64.startsWith('data:') ? params.imageBase64 : `data:image/jpeg;base64,${params.imageBase64}`,
+      image_url: params.imageBase64.startsWith('data:')
+        ? params.imageBase64
+        : `data:image/jpeg;base64,${params.imageBase64}`,
       notes: params.notes,
-      device_info: 'Samsung S25+ (Hors-ligne)',
-      created_at: new Date().toISOString()
+      device_info: 'KOTA Mobile (Hors-ligne)',
+      created_at: new Date().toISOString(),
     }
 
     await saveLocalDepotPhoto(offlinePhoto)
@@ -191,7 +194,7 @@ export async function uploadPhotoToDepot(params: UploadPhotoParams): Promise<{
     return {
       success: false,
       photo: offlinePhoto,
-      error: `Serveur non joignable (${err.message || 'Erreur réseau'}). La photo a été conservée sur votre téléphone en attente de connexion.`
+      error: `Serveur non joignable (${err.message || 'Erreur réseau'}). La photo a été conservée sur votre téléphone en attente de connexion.`,
     }
   }
 }

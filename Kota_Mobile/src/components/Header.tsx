@@ -1,56 +1,105 @@
 import React from 'react'
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native'
-import { colors } from '../theme/colors'
-import { Sparkles, Wifi, WifiOff } from 'lucide-react-native'
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ActivityIndicator,
+  Image,
+} from 'react-native'
+import { colors, fonts } from '../theme/colors'
+import { Wifi, WifiOff } from 'lucide-react-native'
+import type { ConnectionStatus } from '../config/env'
+
+const kotaSymbol = require('../../assets/kota-symbol.png')
 
 interface HeaderProps {
   title: string
   subtitle?: string
+  companyName?: string
+  connectionStatus?: ConnectionStatus
   isOffline?: boolean
   onRefresh?: () => void
 }
 
-export default function Header({ title, subtitle, isOffline = false, onRefresh }: HeaderProps) {
+export default function Header({
+  title,
+  subtitle,
+  companyName,
+  connectionStatus,
+  isOffline = false,
+  onRefresh,
+}: HeaderProps) {
+  const status: ConnectionStatus = connectionStatus || (isOffline ? 'offline' : 'connected')
+  const isConnecting = status === 'connecting'
+  const isOnline = status === 'connected'
+
   return (
     <View style={styles.container}>
       <View style={styles.topRow}>
-        {/* Logo KOTA */}
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>K</Text>
+        {/* Lockup officiel KOTA (Emblème réel + Police Serif KOTA) */}
+        <View style={styles.brandPill}>
+          <View style={styles.emblemCircle}>
+            <Image source={kotaSymbol} style={styles.emblemImage} resizeMode="contain" />
           </View>
-          <View>
-            <Text style={styles.brandTitle}>KOTA</Text>
-            <Text style={styles.brandSub}>MOBILE BTP</Text>
+          <View style={styles.brandTextWrap}>
+            <Text style={styles.brandTitle} numberOfLines={1}>
+              KOTA
+            </Text>
+            <Text style={styles.brandSub} numberOfLines={1}>
+              {companyName ? companyName.toUpperCase() : 'TECH & DESIGN'}
+            </Text>
           </View>
         </View>
 
-        {/* Sync Status Badge */}
+        {/* Pastille discrète de synchronisation */}
         <TouchableOpacity
-          style={[styles.syncBadge, isOffline ? styles.syncBadgeOffline : styles.syncBadgeOnline]}
+          style={[
+            styles.syncBadge,
+            isOnline
+              ? styles.syncBadgeOnline
+              : isConnecting
+                ? styles.syncBadgeConnecting
+                : styles.syncBadgeOffline,
+          ]}
           onPress={onRefresh}
-          activeOpacity={0.7}
+          activeOpacity={0.75}
         >
-          {isOffline ? (
-            <WifiOff size={12} color={colors.warning} />
-          ) : (
+          {isConnecting ? (
+            <ActivityIndicator size={11} color={colors.cyan} />
+          ) : isOnline ? (
             <Wifi size={12} color={colors.success} />
+          ) : (
+            <WifiOff size={12} color={colors.warning} />
           )}
           <Text
+            numberOfLines={1}
             style={[
               styles.syncText,
-              { color: isOffline ? colors.warning : colors.success },
+              {
+                color: isOnline
+                  ? colors.success
+                  : isConnecting
+                    ? colors.cyan
+                    : colors.warning,
+              },
             ]}
           >
-            {isOffline ? 'Mode Hors-Ligne' : 'KOTA Web Connecté'}
+            {isOnline ? 'Connecté' : isConnecting ? 'Synchro…' : 'Hors-ligne'}
           </Text>
         </TouchableOpacity>
       </View>
 
-      {/* Screen Title */}
-      <View style={styles.titleContainer}>
-        <Text style={styles.title}>{title}</Text>
-        {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+      {/* Titre de l'écran actif */}
+      <View style={styles.titleBlock}>
+        <Text style={styles.title} numberOfLines={1}>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text style={styles.subtitle} numberOfLines={2}>
+            {subtitle}
+          </Text>
+        ) : null}
       </View>
     </View>
   )
@@ -59,9 +108,9 @@ export default function Header({ title, subtitle, isOffline = false, onRefresh }
 const styles = StyleSheet.create({
   container: {
     backgroundColor: colors.background,
-    paddingTop: 12,
-    paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingTop: 10,
+    paddingHorizontal: 18,
+    paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
@@ -69,78 +118,98 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
     marginBottom: 14,
   },
-  brandRow: {
+  brandPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    borderRadius: 999,
+    paddingVertical: 5,
+    paddingLeft: 6,
+    paddingRight: 14,
+    flexShrink: 1,
+    minWidth: 0,
   },
-  logoBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: colors.primary,
+  emblemCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#0A0E17',
+    borderWidth: 1,
+    borderColor: 'rgba(246, 235, 215, 0.25)',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 4,
+    overflow: 'hidden',
+    flexShrink: 0,
   },
-  logoText: {
-    color: colors.white,
-    fontWeight: '900',
-    fontSize: 18,
-    letterSpacing: -1,
+  emblemImage: {
+    width: 21,
+    height: 21,
+  },
+  brandTextWrap: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   brandTitle: {
-    color: colors.white,
-    fontSize: 14,
-    fontWeight: '900',
-    letterSpacing: 1,
+    color: colors.gold,
+    fontFamily: fonts.brandSerif,
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 3,
+    lineHeight: 17,
   },
   brandSub: {
     color: colors.textMuted,
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 1.5,
+    fontFamily: fonts.mono,
+    fontSize: 8.5,
+    fontWeight: '600',
+    letterSpacing: 1.2,
+    marginTop: 1,
   },
   syncBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
     borderWidth: 1,
+    flexShrink: 0,
   },
   syncBadgeOnline: {
     backgroundColor: 'rgba(16, 185, 129, 0.10)',
-    borderColor: 'rgba(16, 185, 129, 0.25)',
+    borderColor: 'rgba(16, 185, 129, 0.28)',
+  },
+  syncBadgeConnecting: {
+    backgroundColor: 'rgba(56, 189, 248, 0.10)',
+    borderColor: 'rgba(56, 189, 248, 0.28)',
   },
   syncBadgeOffline: {
     backgroundColor: 'rgba(245, 158, 11, 0.10)',
-    borderColor: 'rgba(245, 158, 11, 0.25)',
+    borderColor: 'rgba(245, 158, 11, 0.28)',
   },
   syncText: {
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
-  titleContainer: {
-    marginTop: 2,
+  titleBlock: {
+    gap: 3,
   },
   title: {
     color: colors.white,
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '800',
-    letterSpacing: -0.5,
+    letterSpacing: -0.4,
   },
   subtitle: {
     color: colors.textSecondary,
     fontSize: 13,
-    marginTop: 3,
+    lineHeight: 18,
   },
 })

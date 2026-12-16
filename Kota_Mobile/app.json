@@ -4,7 +4,7 @@
     "slug": "kota-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/kota-symbol.png",
     "scheme": "kotamobile",
     "userInterfaceStyle": "dark",
     "ios": {
@@ -16,7 +16,8 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0B101B"
+        "foregroundImage": "./assets/kota-symbol.png",
+        "backgroundColor": "#070B12"
       },
       "permissions": [
         "CAMERA",
@@ -34,7 +35,7 @@
       ]
     ],
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/kota-symbol.png"
     }
   }
 }

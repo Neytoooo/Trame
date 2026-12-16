@@ -4,349 +4,341 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  TextInput,
   TouchableOpacity,
-  Alert,
   ActivityIndicator,
+  Image,
+  Alert,
 } from 'react-native'
-import { colors } from '../theme/colors'
+import { colors, fonts } from '../theme/colors'
 import {
-  getKotaApiUrl,
-  setKotaApiUrl,
-  fetchLatestCloudTunnelUrl,
-  getGeminiApiKey,
-  setGeminiApiKey,
-  DEFAULT_CONFIG,
-  ACTIVE_TUNNEL_URL,
-  SERVER_LOCAL_IP,
-  SERVER_PORT,
+  ensureAutoConnection,
+  getConnectionState,
+  subscribeConnectionState,
+  type ConnectionState,
 } from '../config/env'
 import {
-  Server,
-  Key,
-  Database,
-  CheckCircle2,
-  AlertTriangle,
-  RotateCcw,
-  Sparkles,
-  Smartphone,
-  ShieldCheck,
+  formatRoleLabel,
+  type MobileUserProfile,
+} from '../services/authService'
+import {
+  Wifi,
+  WifiOff,
   RefreshCw,
+  ShieldCheck,
+  CheckCircle2,
+  Sparkles,
+  FolderArchive,
+  Calendar,
+  Building2,
+  LogOut,
+  LogIn,
 } from 'lucide-react-native'
 
-export default function SettingsScreen() {
-  const [apiUrl, setApiUrl] = useState('')
-  const [geminiKey, setGeminiKey] = useState('')
-  const [isTesting, setIsTesting] = useState(false)
-  const [isSyncing, setIsSyncing] = useState(false)
-  const [testResult, setTestResult] = useState<{
-    success: boolean
-    message: string
-  } | null>(null)
+const kotaSymbol = require('../../assets/kota-symbol.png')
+
+interface SettingsScreenProps {
+  userProfile: MobileUserProfile | null
+  onSignOut: () => Promise<void> | void
+  onRequestLogin?: () => void
+}
+
+export default function SettingsScreen({
+  userProfile,
+  onSignOut,
+  onRequestLogin,
+}: SettingsScreenProps) {
+  const [connState, setConnState] = useState<ConnectionState>(getConnectionState())
+  const [isReconnecting, setIsReconnecting] = useState(false)
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
 
   useEffect(() => {
-    // 1. Initialiser avec l'URL en mémoire
-    getKotaApiUrl().then((initial) => {
-      setApiUrl(initial)
-      // 2. Synchroniser en direct avec le tout dernier tunnel cloud en arrière-plan
-      fetchLatestCloudTunnelUrl().then((cloudUrl) => {
-        if (cloudUrl && cloudUrl !== initial) {
-          setApiUrl(cloudUrl)
-        }
-      })
-    })
-    getGeminiApiKey().then(setGeminiKey)
+    const unsubscribe = subscribeConnectionState(setConnState)
+    ensureAutoConnection(false)
+    return unsubscribe
   }, [])
 
-  const handleSave = async () => {
-    await setKotaApiUrl(apiUrl.trim())
-    await setGeminiApiKey(geminiKey.trim())
-    Alert.alert('Succès', 'Paramètres enregistrés.')
-  }
-
-  const syncLatestTunnel = async () => {
-    setIsSyncing(true)
-    setTestResult(null)
-
+  const handleReconnect = async () => {
+    setIsReconnecting(true)
     try {
-      const latestUrl = await fetchLatestCloudTunnelUrl()
-      if (latestUrl) {
-        setApiUrl(latestUrl)
-        await setKotaApiUrl(latestUrl)
-        // Tester immédiatement la nouvelle adresse
-        await testConnection(latestUrl)
-      } else {
-        Alert.alert(
-          'Information',
-          'Aucun nouveau tunnel actif reçu sur le relais. L\'adresse actuelle a été conservée.'
-        )
-      }
-    } catch {
-      Alert.alert('Erreur', 'Impossible de contacter le relais de synchronisation cloud.')
+      await ensureAutoConnection(true)
     } finally {
-      setIsSyncing(false)
+      setIsReconnecting(false)
     }
   }
 
-  const testConnection = async (overrideTarget?: string) => {
-    setIsTesting(true)
-    setTestResult(null)
-
-    const target = (overrideTarget || apiUrl.trim() || ACTIVE_TUNNEL_URL || DEFAULT_CONFIG.KOTA_API_URL).replace(/\/+$/, '')
-
-    try {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 10000)
-
-      const res = await fetch(`${target}/api/mobile/planning`, {
-        signal: controller.signal,
-        headers: {
-          'Bypass-Tunnel-Reminder': 'true',
-          'Accept': 'application/json',
+  const confirmLogout = () => {
+    if (!userProfile) return
+    Alert.alert(
+      'Se déconnecter',
+      `Voulez-vous vous déconnecter du compte ${userProfile.email} ?`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Déconnexion',
+          style: 'destructive',
+          onPress: async () => {
+            setIsLoggingOut(true)
+            try {
+              await onSignOut()
+            } finally {
+              setIsLoggingOut(false)
+            }
+          },
         },
-      })
-      clearTimeout(timeout)
-
-      if (res.ok) {
-        setTestResult({
-          success: true,
-          message: `Connexion réussie au serveur KOTA Web !\n(${target})`,
-        })
-        await setKotaApiUrl(target)
-      } else {
-        setTestResult({
-          success: false,
-          message: `Le serveur a répondu avec le statut HTTP ${res.status}`,
-        })
-      }
-    } catch {
-      // Auto-récupération intelligente : si l'adresse a échoué, on cherche si un nouveau tunnel a été généré
-      try {
-        const freshCloud = await fetchLatestCloudTunnelUrl()
-        if (freshCloud && freshCloud !== target) {
-          const retryRes = await fetch(`${freshCloud}/api/mobile/planning`, {
-            headers: {
-              'Bypass-Tunnel-Reminder': 'true',
-              'Accept': 'application/json',
-            },
-          })
-          if (retryRes.ok) {
-            setApiUrl(freshCloud)
-            await setKotaApiUrl(freshCloud)
-            setTestResult({
-              success: true,
-              message: `Nouveau tunnel détecté et reconnecté automatiquement !\n(${freshCloud})`,
-            })
-            return
-          }
-        }
-      } catch {}
-
-      setTestResult({
-        success: false,
-        message: 'Serveur KOTA inaccessible. Cliquez sur "Récupérer le tunnel actif en direct" ci-dessus.',
-      })
-    } finally {
-      setIsTesting(false)
-    }
+      ]
+    )
   }
 
-  const resetDefaults = async () => {
-    const defUrl = ACTIVE_TUNNEL_URL || DEFAULT_CONFIG.KOTA_API_URL
-    setApiUrl(defUrl)
-    setGeminiKey(DEFAULT_CONFIG.GEMINI_API_KEY)
-    await setKotaApiUrl(defUrl)
-    await setGeminiApiKey(DEFAULT_CONFIG.GEMINI_API_KEY)
-    setTestResult(null)
-    Alert.alert('Réinitialisé', 'Valeurs par défaut restaurées avec le tunnel actif.')
-  }
+  const isConnected = connState.status === 'connected'
+  const isConnecting = connState.status === 'connecting' || isReconnecting
+
+  const lastCheckedLabel = connState.lastCheckedAt
+    ? new Date(connState.lastCheckedAt).toLocaleTimeString('fr-FR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null
+
+  const initials = (userProfile?.fullName || userProfile?.email || 'K')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('')
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* SECTION SERVEUR KOTA */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View style={styles.iconCircle}>
-            <Server size={18} color={colors.primary} />
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* CARTE COMPTE & ENTREPRISE ACTIVE */}
+      {userProfile ? (
+        <View style={styles.accountCard}>
+          <View style={styles.accountTop}>
+            <View style={styles.avatarCircle}>
+              <Text style={styles.avatarText}>{initials || 'K'}</Text>
+            </View>
+            <View style={styles.accountInfo}>
+              <Text style={styles.accountName} numberOfLines={1}>
+                {userProfile.fullName}
+              </Text>
+              <Text style={styles.accountEmail} numberOfLines={1}>
+                {userProfile.email}
+              </Text>
+              <View style={styles.rolePill}>
+                <Text style={styles.rolePillText}>
+                  {formatRoleLabel(userProfile.role)}
+                </Text>
+              </View>
+            </View>
           </View>
-          <View>
-            <Text style={styles.cardTitle}>Serveur KOTA Web</Text>
-            <Text style={styles.cardSub}>
-              Synchronisation des devis, du dépôt et du planning en direct
-            </Text>
+
+          <View style={styles.companyRow}>
+            <Building2 size={15} color={colors.gold} style={{ flexShrink: 0 }} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.companyLabel}>Entreprise synchronisée</Text>
+              <Text style={styles.companyValue} numberOfLines={1}>
+                {userProfile.companyName}
+              </Text>
+            </View>
           </View>
-        </View>
 
-        <Text style={styles.label}>URL du serveur KOTA</Text>
-        <TextInput
-          style={styles.input}
-          value={apiUrl}
-          onChangeText={setApiUrl}
-          placeholder="https://...lhr.life"
-          placeholderTextColor={colors.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-
-        <View style={styles.quickButtonsCol}>
-          {/* BOUTON CLOUD AUTO-SYNC EN DIRECT */}
           <TouchableOpacity
-            style={styles.syncCloudBtn}
-            onPress={syncLatestTunnel}
-            disabled={isSyncing}
+            style={[styles.logoutBtn, isLoggingOut && styles.btnDisabled]}
+            onPress={confirmLogout}
+            disabled={isLoggingOut}
             activeOpacity={0.8}
           >
-            {isSyncing ? (
-              <ActivityIndicator size="small" color={colors.success} />
+            {isLoggingOut ? (
+              <ActivityIndicator size="small" color={colors.danger} />
             ) : (
               <>
-                <RefreshCw size={13} color={colors.success} />
-                <Text style={styles.syncCloudBtnText}>
-                  🔄 Récupérer le tunnel actif en direct
-                </Text>
+                <LogOut size={15} color="#FCA5A5" />
+                <Text style={styles.logoutBtnText}>Se déconnecter</Text>
               </>
             )}
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.tunnelBtn}
-            onPress={() => setApiUrl(ACTIVE_TUNNEL_URL)}
-            activeOpacity={0.8}
-          >
-            <Sparkles size={13} color={colors.white} />
-            <Text style={styles.tunnelBtnText}>Appliquer Tunnel 5G ({ACTIVE_TUNNEL_URL.split('//')[1] || 'Actif'})</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.wifiBtn}
-            onPress={() => setApiUrl(`http://${SERVER_LOCAL_IP}:${SERVER_PORT}`)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.wifiBtnText}>Appliquer IP Wi-Fi Local ({SERVER_LOCAL_IP})</Text>
-          </TouchableOpacity>
         </View>
+      ) : (
+        <View style={styles.accountCard}>
+          <View style={styles.cardHeader}>
+            <View style={styles.iconCircle}>
+              <Building2 size={18} color={colors.gold} />
+            </View>
+            <View style={styles.headerText}>
+              <Text style={styles.cardTitle}>Non connecté</Text>
+              <Text style={styles.cardSub}>
+                Connectez votre compte KOTA pour synchroniser vos données avec votre entreprise.
+              </Text>
+            </View>
+          </View>
 
-        <View style={styles.wifiNoticeBox}>
-          <Text style={styles.wifiNoticeText}>
-            💡 Le bouton vert &quot;Récupérer le tunnel actif en direct&quot; met à jour automatiquement l&apos;adresse de votre serveur dès que votre PC génère un nouveau tunnel.
-          </Text>
+          {onRequestLogin && (
+            <TouchableOpacity
+              style={styles.reconnectBtn}
+              onPress={onRequestLogin}
+              activeOpacity={0.8}
+            >
+              <LogIn size={15} color={colors.white} />
+              <Text style={styles.reconnectBtnText}>Se connecter à mon compte</Text>
+            </TouchableOpacity>
+          )}
         </View>
+      )}
 
-        {testResult && (
+      {/* CARTE CONNEXION AUTOMATIQUE KOTA WEB */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
           <View
             style={[
-              styles.testResultBox,
-              testResult.success ? styles.testSuccess : styles.testFail,
+              styles.iconCircle,
+              isConnected
+                ? styles.iconCircleSuccess
+                : isConnecting
+                  ? styles.iconCircleConnecting
+                  : styles.iconCircleOffline,
             ]}
           >
-            {testResult.success ? (
-              <CheckCircle2 size={16} color={colors.success} />
+            {isConnecting ? (
+              <ActivityIndicator size="small" color={colors.cyan} />
+            ) : isConnected ? (
+              <Wifi size={18} color={colors.success} />
             ) : (
-              <AlertTriangle size={16} color={colors.danger} />
+              <WifiOff size={18} color={colors.warning} />
             )}
+          </View>
+          <View style={styles.headerText}>
+            <Text style={styles.cardTitle}>Liaison KOTA Web</Text>
+            <Text style={styles.cardSub}>
+              Connexion automatique Wi-Fi et 5G sécurisée
+            </Text>
+          </View>
+        </View>
+
+        <View
+          style={[
+            styles.statusBox,
+            isConnected
+              ? styles.statusBoxOnline
+              : isConnecting
+                ? styles.statusBoxConnecting
+                : styles.statusBoxOffline,
+          ]}
+        >
+          <View
+            style={[
+              styles.statusDot,
+              {
+                backgroundColor: isConnected
+                  ? colors.success
+                  : isConnecting
+                    ? colors.cyan
+                    : colors.warning,
+              },
+            ]}
+          />
+          <View style={styles.statusTextWrap}>
             <Text
               style={[
-                styles.testResultText,
-                { color: testResult.success ? colors.success : colors.danger },
+                styles.statusTitle,
+                {
+                  color: isConnected
+                    ? colors.success
+                    : isConnecting
+                      ? colors.cyan
+                      : colors.warning,
+                },
               ]}
             >
-              {testResult.message}
+              {isConnected
+                ? connState.mode === 'wifi'
+                  ? 'Connecté (Wi-Fi local)'
+                  : 'Connecté (Cloud / 5G)'
+                : isConnecting
+                  ? 'Recherche du serveur en cours…'
+                  : 'En attente de connexion'}
+            </Text>
+            <Text style={styles.statusDesc}>
+              {isConnected
+                ? `Synchronisation temps réel active${lastCheckedLabel ? ` • Vérifié à ${lastCheckedLabel}` : ''}.`
+                : 'Dès que votre espace KOTA Web est joignable, la synchronisation reprend automatiquement.'}
             </Text>
           </View>
-        )}
-
-        <View style={styles.rowButtons}>
-          <TouchableOpacity
-            style={styles.testBtn}
-            onPress={() => testConnection()}
-            disabled={isTesting}
-            activeOpacity={0.7}
-          >
-            {isTesting ? (
-              <ActivityIndicator size="small" color={colors.cyan} />
-            ) : (
-              <>
-                <ShieldCheck size={14} color={colors.cyan} />
-                <Text style={styles.testBtnText}>Tester la connexion</Text>
-              </>
-            )}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.saveBtn}
-            onPress={handleSave}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.saveBtnText}>Enregistrer</Text>
-          </TouchableOpacity>
         </View>
+
+        <TouchableOpacity
+          style={[styles.reconnectBtn, isConnecting && styles.btnDisabled]}
+          onPress={handleReconnect}
+          disabled={isConnecting}
+          activeOpacity={0.8}
+        >
+          {isConnecting ? (
+            <ActivityIndicator size="small" color={colors.white} />
+          ) : (
+            <>
+              <RefreshCw size={15} color={colors.white} />
+              <Text style={styles.reconnectBtnText}>Synchroniser maintenant</Text>
+            </>
+          )}
+        </TouchableOpacity>
       </View>
 
-      {/* SECTION GEMINI VISION IA */}
+      {/* CARTE SERVICES GÉRÉS AUTOMATIQUEMENT (Lecture seule) */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={styles.iconCircle}>
-            <Sparkles size={18} color={colors.primary} />
+            <ShieldCheck size={18} color={colors.gold} />
           </View>
-          <View>
-            <Text style={styles.cardTitle}>Intelligence Artificielle</Text>
+          <View style={styles.headerText}>
+            <Text style={styles.cardTitle}>Services KOTA Cloud</Text>
             <Text style={styles.cardSub}>
-              Moteur Gemini 2.5 Flash pour lecture des notes manuscrites
+              Préconfigurés et sécurisés par votre administrateur
             </Text>
           </View>
         </View>
 
-        <Text style={styles.label}>Clé API Google Gemini</Text>
-        <TextInput
-          style={styles.input}
-          value={geminiKey}
-          onChangeText={setGeminiKey}
-          placeholder="AIzaSy..."
-          placeholderTextColor={colors.textMuted}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
+        <View style={styles.serviceList}>
+          <View style={styles.serviceRow}>
+            <View style={styles.serviceLeft}>
+              <Sparkles size={15} color={colors.primary} />
+              <Text style={styles.serviceLabel}>Analyse Devis Photo IA</Text>
+            </View>
+            <View style={styles.activeTag}>
+              <CheckCircle2 size={12} color={colors.success} />
+              <Text style={styles.activeTagText}>Actif</Text>
+            </View>
+          </View>
+
+          <View style={styles.serviceRow}>
+            <View style={styles.serviceLeft}>
+              <FolderArchive size={15} color={colors.cyan} />
+              <Text style={styles.serviceLabel}>Dépôt Photos Chantier</Text>
+            </View>
+            <View style={styles.activeTag}>
+              <CheckCircle2 size={12} color={colors.success} />
+              <Text style={styles.activeTagText}>Actif</Text>
+            </View>
+          </View>
+
+          <View style={[styles.serviceRow, styles.serviceRowLast]}>
+            <View style={styles.serviceLeft}>
+              <Calendar size={15} color={colors.goldMuted} />
+              <Text style={styles.serviceLabel}>Synchronisation Planning</Text>
+            </View>
+            <View style={styles.activeTag}>
+              <CheckCircle2 size={12} color={colors.success} />
+              <Text style={styles.activeTagText}>Actif</Text>
+            </View>
+          </View>
+        </View>
       </View>
 
-      {/* SECTION SUPABASE */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View style={styles.iconCircle}>
-            <Database size={18} color={colors.cyan} />
-          </View>
-          <View>
-            <Text style={styles.cardTitle}>Base de données Supabase</Text>
-            <Text style={styles.cardSub}>
-              Tables multi-tenant KOTA (devis, chantiers, planning)
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.infoRow}>
-          <Text style={styles.infoLabel}>Instance KOTA :</Text>
-          <Text style={styles.infoVal}>yljsnkiewgsubimwatji.supabase.co</Text>
-        </View>
-        <View style={styles.infoRow}>
-          <Text style={styles.infoLabel}>Statut RLS :</Text>
-          <Text style={[styles.infoVal, { color: colors.success }]}>Actif & Sécurisé</Text>
-        </View>
-      </View>
-
-      {/* BOUTON RESET */}
-      <TouchableOpacity
-        style={styles.resetAllBtn}
-        onPress={resetDefaults}
-        activeOpacity={0.7}
-      >
-        <RotateCcw size={14} color={colors.textMuted} />
-        <Text style={styles.resetAllText}>Restaurer les valeurs d'origine</Text>
-      </TouchableOpacity>
-
-      {/* FOOTER */}
-      <View style={styles.appFooter}>
-        <Smartphone size={16} color={colors.textMuted} />
-        <Text style={styles.appFooterText}>KOTA Mobile SaaS v1.0.0 • Architecture BTP</Text>
+      {/* PIED DE PAGE IDENTITÉ KOTA */}
+      <View style={styles.brandFooter}>
+        <Image source={kotaSymbol} style={styles.footerLogo} resizeMode="contain" />
+        <Text style={styles.footerBrand}>KOTA</Text>
+        <Text style={styles.footerVersion}>• Mobile BTP v1.0.0</Text>
       </View>
     </ScrollView>
   )
@@ -358,214 +350,285 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 40,
+    padding: 18,
+    paddingBottom: 36,
     gap: 16,
+  },
+  accountCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    padding: 16,
+    gap: 14,
+  },
+  accountTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+  },
+  avatarCircle: {
+    width: 50,
+    height: 50,
+    borderRadius: 16,
+    backgroundColor: colors.primaryGlow,
+    borderWidth: 1,
+    borderColor: 'rgba(99, 102, 241, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  avatarText: {
+    color: colors.white,
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  accountInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  accountName: {
+    color: colors.white,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  accountEmail: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  rolePill: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(246, 235, 215, 0.10)',
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+  },
+  rolePillText: {
+    color: colors.gold,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  companyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+    padding: 12,
+  },
+  companyLabel: {
+    color: colors.textMuted,
+    fontSize: 10.5,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  companyValue: {
+    color: colors.white,
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.30)',
+    borderRadius: 13,
+    paddingVertical: 12,
+  },
+  logoutBtnText: {
+    color: '#FCA5A5',
+    fontSize: 13,
+    fontWeight: '700',
   },
   card: {
     backgroundColor: colors.surface,
     borderRadius: 20,
-    padding: 18,
     borderWidth: 1,
     borderColor: colors.border,
+    padding: 16,
   },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 16,
+    marginBottom: 14,
+  },
+  headerText: {
+    flex: 1,
+    minWidth: 0,
   },
   iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  iconCircleSuccess: {
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderColor: 'rgba(16, 185, 129, 0.25)',
+  },
+  iconCircleConnecting: {
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    borderColor: 'rgba(56, 189, 248, 0.25)',
+  },
+  iconCircleOffline: {
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    borderColor: 'rgba(245, 158, 11, 0.25)',
   },
   cardTitle: {
     color: colors.white,
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '700',
   },
   cardSub: {
     color: colors.textSecondary,
     fontSize: 12,
+    lineHeight: 17,
     marginTop: 2,
   },
-  label: {
+  statusBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    padding: 13,
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 14,
+  },
+  statusBoxOnline: {
+    backgroundColor: 'rgba(16, 185, 129, 0.08)',
+    borderColor: 'rgba(16, 185, 129, 0.24)',
+  },
+  statusBoxConnecting: {
+    backgroundColor: 'rgba(56, 189, 248, 0.08)',
+    borderColor: 'rgba(56, 189, 248, 0.24)',
+  },
+  statusBoxOffline: {
+    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+    borderColor: 'rgba(245, 158, 11, 0.24)',
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 99,
+    marginTop: 5,
+    flexShrink: 0,
+  },
+  statusTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  statusTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  statusDesc: {
     color: colors.textSecondary,
     fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 6,
+    marginTop: 3,
+    lineHeight: 17,
   },
-  input: {
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+  reconnectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    borderRadius: 13,
+    paddingVertical: 13,
+  },
+  btnDisabled: {
+    opacity: 0.6,
+  },
+  reconnectBtnText: {
+    color: colors.white,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  serviceList: {
+    borderRadius: 14,
+    backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    color: colors.white,
-    fontSize: 13,
-    marginBottom: 12,
+    paddingHorizontal: 12,
   },
-  testResultBox: {
+  serviceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 12,
-    borderWidth: 1,
-  },
-  testSuccess: {
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-    borderColor: 'rgba(16, 185, 129, 0.3)',
-  },
-  testFail: {
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-    borderColor: 'rgba(239, 68, 68, 0.3)',
-  },
-  testResultText: {
-    fontSize: 12,
-    fontWeight: '600',
-    flex: 1,
-  },
-  rowButtons: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 10,
-  },
-  testBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 11,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(6, 182, 212, 0.3)',
-    backgroundColor: 'rgba(6, 182, 212, 0.08)',
-  },
-  testBtnText: {
-    color: colors.cyan,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  saveBtn: {
-    flex: 1,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 11,
-    borderRadius: 12,
-  },
-  saveBtnText: {
-    color: colors.white,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  infoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.04)',
-  },
-  infoLabel: {
-    color: colors.textSecondary,
-    fontSize: 12,
-  },
-  infoVal: {
-    color: colors.white,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  resetAllBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
     paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
-  resetAllText: {
-    color: colors.textMuted,
-    fontSize: 12,
+  serviceRowLast: {
+    borderBottomWidth: 0,
   },
-  appFooter: {
+  serviceLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: 8,
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
   },
-  appFooterText: {
-    color: colors.textMuted,
-    fontSize: 11,
-  },
-  quickButtonsCol: {
-    gap: 8,
-    marginBottom: 12,
-  },
-  syncCloudBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  syncCloudBtnText: {
-    color: colors.success,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  tunnelBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: colors.primary,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  tunnelBtnText: {
-    color: colors.white,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  wifiBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  wifiBtnText: {
-    color: colors.textSecondary,
-    fontSize: 11,
+  serviceLabel: {
+    color: colors.text,
+    fontSize: 13,
     fontWeight: '600',
+    flexShrink: 1,
   },
-  wifiNoticeBox: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 14,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.cyan,
+  activeTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    flexShrink: 0,
   },
-  wifiNoticeText: {
-    color: colors.textSecondary,
+  activeTagText: {
+    color: colors.success,
     fontSize: 11,
-    lineHeight: 16,
+    fontWeight: '700',
+  },
+  brandFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingTop: 4,
+  },
+  footerLogo: {
+    width: 16,
+    height: 16,
+  },
+  footerBrand: {
+    color: colors.gold,
+    fontFamily: fonts.brandSerif,
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 2.5,
+  },
+  footerVersion: {
+    color: colors.textMuted,
+    fontFamily: fonts.mono,
+    fontSize: 11,
   },
 })

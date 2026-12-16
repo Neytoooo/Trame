@@ -1,7 +1,15 @@
 import React from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { colors } from '../theme/colors'
-import { Calendar, Camera, FileText, Settings, Sparkles, FolderArchive } from 'lucide-react-native'
+import {
+  Calendar,
+  Camera,
+  FileText,
+  Settings,
+  Sparkles,
+  FolderArchive,
+} from 'lucide-react-native'
 
 export type TabType = 'planning' | 'depot' | 'photo' | 'history' | 'settings'
 
@@ -11,115 +19,64 @@ interface BottomNavProps {
 }
 
 export default function BottomNav({ currentTab, onTabChange }: BottomNavProps) {
+  const insets = useSafeAreaInsets()
+  const bottomPad = Math.max(insets.bottom, Platform.OS === 'ios' ? 18 : 10)
+
+  const renderTab = (
+    tab: TabType,
+    label: string,
+    Icon: React.ComponentType<{ size?: number; color?: string }>
+  ) => {
+    const active = currentTab === tab
+    return (
+      <TouchableOpacity
+        key={tab}
+        style={styles.tabItem}
+        onPress={() => onTabChange(tab)}
+        activeOpacity={0.75}
+      >
+        <View style={[styles.iconPill, active && styles.iconPillActive]}>
+          <Icon size={19} color={active ? colors.white : colors.textMuted} />
+        </View>
+        <Text
+          numberOfLines={1}
+          style={[styles.tabText, active && styles.tabTextActive]}
+        >
+          {label}
+        </Text>
+      </TouchableOpacity>
+    )
+  }
+
+  const isHeroActive = currentTab === 'photo'
+
   return (
-    <View style={styles.container}>
-      {/* Tab: Planning */}
-      <TouchableOpacity
-        style={styles.tabItem}
-        onPress={() => onTabChange('planning')}
-        activeOpacity={0.7}
-      >
-        <Calendar
-          size={20}
-          color={currentTab === 'planning' ? colors.primary : colors.textMuted}
-        />
-        <Text
-          style={[
-            styles.tabText,
-            { color: currentTab === 'planning' ? colors.white : colors.textMuted },
-          ]}
-        >
-          Planning
-        </Text>
-      </TouchableOpacity>
+    <View style={[styles.container, { paddingBottom: bottomPad }]}>
+      {renderTab('planning', 'Planning', Calendar)}
+      {renderTab('depot', 'Dépôt', FolderArchive)}
 
-      {/* Tab: Dépôt Photos */}
+      {/* Action centrale : Devis Photo IA */}
       <TouchableOpacity
-        style={styles.tabItem}
-        onPress={() => onTabChange('depot')}
-        activeOpacity={0.7}
-      >
-        <FolderArchive
-          size={20}
-          color={currentTab === 'depot' ? colors.primary : colors.textMuted}
-        />
-        <Text
-          style={[
-            styles.tabText,
-            { color: currentTab === 'depot' ? colors.white : colors.textMuted },
-          ]}
-        >
-          Dépôt
-        </Text>
-      </TouchableOpacity>
-
-      {/* Tab: Photo Devis IA (Center Hero Action) */}
-      <TouchableOpacity
-        style={styles.heroButtonWrapper}
+        style={styles.heroWrapper}
         onPress={() => onTabChange('photo')}
         activeOpacity={0.85}
       >
-        <View
-          style={[
-            styles.heroButton,
-            currentTab === 'photo' && styles.heroButtonActive,
-          ]}
-        >
-          <Camera size={20} color={colors.white} />
-          <View style={styles.heroBadge}>
-            <Sparkles size={9} color={colors.primary} />
+        <View style={[styles.heroButton, isHeroActive && styles.heroButtonActive]}>
+          <Camera size={21} color={colors.white} />
+          <View style={styles.heroSpark}>
+            <Sparkles size={9} color={colors.primaryDeep} />
           </View>
         </View>
         <Text
-          style={[
-            styles.tabText,
-            styles.heroText,
-            { color: currentTab === 'photo' ? colors.primary : colors.textSecondary },
-          ]}
+          numberOfLines={1}
+          style={[styles.tabText, styles.heroLabel, isHeroActive && styles.heroLabelActive]}
         >
           Devis IA
         </Text>
       </TouchableOpacity>
 
-      {/* Tab: Historique Devis */}
-      <TouchableOpacity
-        style={styles.tabItem}
-        onPress={() => onTabChange('history')}
-        activeOpacity={0.7}
-      >
-        <FileText
-          size={20}
-          color={currentTab === 'history' ? colors.primary : colors.textMuted}
-        />
-        <Text
-          style={[
-            styles.tabText,
-            { color: currentTab === 'history' ? colors.white : colors.textMuted },
-          ]}
-        >
-          Devis
-        </Text>
-      </TouchableOpacity>
-
-      {/* Tab: Settings */}
-      <TouchableOpacity
-        style={styles.tabItem}
-        onPress={() => onTabChange('settings')}
-        activeOpacity={0.7}
-      >
-        <Settings
-          size={20}
-          color={currentTab === 'settings' ? colors.primary : colors.textMuted}
-        />
-        <Text
-          style={[
-            styles.tabText,
-            { color: currentTab === 'settings' ? colors.white : colors.textMuted },
-          ]}
-        >
-          Réglages
-        </Text>
-      </TouchableOpacity>
+      {renderTab('history', 'Devis', FileText)}
+      {renderTab('settings', 'Réglages', Settings)}
     </View>
   )
 }
@@ -132,60 +89,77 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     paddingHorizontal: 8,
     paddingTop: 8,
-    paddingBottom: Platform.OS === 'ios' ? 24 : 10,
     justifyContent: 'space-around',
-    alignItems: 'center',
+    alignItems: 'flex-end',
   },
   tabItem: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
-    minWidth: 54,
+    paddingVertical: 2,
+  },
+  iconPill: {
+    width: 42,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconPillActive: {
+    backgroundColor: 'rgba(99, 102, 241, 0.22)',
   },
   tabText: {
     fontSize: 10,
     fontWeight: '600',
-    marginTop: 4,
+    color: colors.textMuted,
+    marginTop: 3,
   },
-  heroButtonWrapper: {
+  tabTextActive: {
+    color: colors.white,
+    fontWeight: '700',
+  },
+  heroWrapper: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: -14,
-    minWidth: 58,
+    marginTop: -18,
   },
   heroButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
-    elevation: 8,
-    position: 'relative',
-    borderWidth: 2,
+    borderWidth: 3,
     borderColor: colors.surface,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 8,
   },
   heroButtonActive: {
     backgroundColor: colors.primaryHover,
-    transform: [{ scale: 1.05 }],
+    transform: [{ scale: 1.04 }],
   },
-  heroBadge: {
+  heroSpark: {
     position: 'absolute',
-    top: -2,
-    right: -2,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: colors.white,
+    top: -1,
+    right: -1,
+    width: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: colors.gold,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  heroText: {
-    marginTop: 3,
+  heroLabel: {
+    marginTop: 4,
+    color: colors.textSecondary,
     fontWeight: '700',
+  },
+  heroLabelActive: {
+    color: colors.gold,
   },
 })

@@ -8,31 +8,40 @@ import {
   RefreshControl,
   Linking,
 } from 'react-native'
-import { colors } from '../theme/colors'
+import { colors, fonts } from '../theme/colors'
 import { CreatedDevisSummary } from '../types/devis'
 import { getKotaApiUrl } from '../config/env'
 import { supabase } from '../config/supabase'
+import { getAuthHeaders } from '../services/authService'
 import {
   FileText,
   ExternalLink,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  Building2,
   User,
+  Sparkles,
+  RefreshCw,
 } from 'lucide-react-native'
 
-export default function DevisHistoryScreen() {
+interface DevisHistoryScreenProps {
+  companyId?: string
+  onCreateNew?: () => void
+}
+
+export default function DevisHistoryScreen({
+  companyId,
+  onCreateNew,
+}: DevisHistoryScreenProps) {
   const [devisList, setDevisList] = useState<CreatedDevisSummary[]>([])
   const [loading, setLoading] = useState(false)
 
   const fetchDevis = async () => {
     setLoading(true)
-    const kotaApiUrl = await getKotaApiUrl()
+    const [kotaApiUrl, headers] = await Promise.all([
+      getKotaApiUrl(),
+      getAuthHeaders(),
+    ])
 
-    // 1. Tenter l'appel API KOTA Web
     try {
-      const res = await fetch(`${kotaApiUrl}/api/mobile/devis`)
+      const res = await fetch(`${kotaApiUrl}/api/mobile/devis`, { headers })
       if (res.ok) {
         const data = await res.json()
         if (data.success && Array.isArray(data.devis)) {
@@ -43,9 +52,9 @@ export default function DevisHistoryScreen() {
       }
     } catch {}
 
-    // 2. Fallback Supabase direct
+    // Bascule directe sur Supabase filtrée par company_id
     try {
-      const { data } = await supabase
+      let query = supabase
         .from('devis')
         .select(`
           id,
@@ -57,15 +66,21 @@ export default function DevisHistoryScreen() {
           chantiers ( name, clients ( name ) )
         `)
         .order('created_at', { ascending: false })
-        .limit(15)
+        .limit(20)
 
-      if (data && data.length > 0) {
+      if (companyId) {
+        query = query.eq('company_id', companyId)
+      }
+
+      const { data } = await query
+
+      if (data) {
         const formatted: CreatedDevisSummary[] = data.map((d: any) => ({
           id: d.id,
           reference: d.reference || d.id.slice(0, 8),
           projectName: d.chantiers?.name || d.name || 'Projet',
           clientName: d.chantiers?.clients?.name || 'Client',
-          totalHT: d.total_ht || 0,
+          totalHT: Number(d.total_ht) || 0,
           itemsCount: 0,
           webEditUrl: `/dashboard/devis/${d.id}/edit`,
           status: d.status || 'brouillon',
@@ -80,82 +95,132 @@ export default function DevisHistoryScreen() {
 
   useEffect(() => {
     fetchDevis()
-  }, [])
+  }, [companyId])
 
   const openWebDevis = async (urlSuffix: string) => {
     const kotaApiUrl = await getKotaApiUrl()
     Linking.openURL(`${kotaApiUrl}${urlSuffix}`)
   }
 
+  const getStatusStyle = (raw?: string) => {
+    const s = (raw || 'brouillon').toLowerCase()
+    if (s === 'signe' || s === 'accepte' || s === 'valide') {
+      return { label: 'Signé', color: colors.success, bg: 'rgba(16, 185, 129, 0.14)' }
+    }
+    if (s === 'envoye' || s === 'en_attente') {
+      return { label: 'Envoyé', color: colors.cyan, bg: 'rgba(56, 189, 248, 0.14)' }
+    }
+    if (s === 'refuse') {
+      return { label: 'Refusé', color: colors.danger, bg: 'rgba(239, 68, 68, 0.14)' }
+    }
+    return { label: 'Brouillon', color: colors.gold, bg: 'rgba(246, 235, 215, 0.12)' }
+  }
+
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
           refreshing={loading}
           onRefresh={fetchDevis}
           tintColor={colors.primary}
+          colors={[colors.primary]}
         />
       }
     >
-      <View style={styles.headerInfo}>
-        <Text style={styles.headerTitle}>Devis KOTA Synchronisés</Text>
-        <Text style={styles.headerSub}>
-          Les devis générés depuis le mobile sont immédiatement disponibles sur KOTA Web.
+      <View style={styles.topBar}>
+        <Text style={styles.countText}>
+          {devisList.length} devis synchronisé{devisList.length > 1 ? 's' : ''}
         </Text>
+        <TouchableOpacity
+          style={styles.refreshPill}
+          onPress={fetchDevis}
+          disabled={loading}
+          activeOpacity={0.75}
+        >
+          <RefreshCw size={12} color={colors.textSecondary} />
+          <Text style={styles.refreshText}>Actualiser</Text>
+        </TouchableOpacity>
       </View>
 
       {devisList.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <FileText size={36} color={colors.textMuted} />
-          <Text style={styles.emptyTitle}>Aucun devis enregistré</Text>
+        <View style={styles.emptyCard}>
+          <View style={styles.emptyIconCircle}>
+            <FileText size={28} color={colors.gold} />
+          </View>
+          <Text style={styles.emptyTitle}>Aucun devis pour le moment</Text>
           <Text style={styles.emptySub}>
-            Utilisez l'onglet &quot;Devis Photo&quot; pour photographier une prise de cote
-            et générer votre premier devis automatique.
+            Photographiez vos notes ou métrés depuis l’onglet Devis IA pour générer un devis complet instantanément.
           </Text>
+          {onCreateNew && (
+            <TouchableOpacity
+              style={styles.emptyCta}
+              onPress={onCreateNew}
+              activeOpacity={0.85}
+            >
+              <Sparkles size={15} color={colors.white} />
+              <Text style={styles.emptyCtaText}>Créer un Devis Photo IA</Text>
+            </TouchableOpacity>
+          )}
         </View>
       ) : (
-        devisList.map((item) => (
-          <View key={item.id} style={styles.devisCard}>
-            <View style={styles.cardTop}>
-              <View style={styles.refBadge}>
-                <Text style={styles.refText}>{item.reference}</Text>
+        devisList.map((item) => {
+          const st = getStatusStyle(item.status)
+          return (
+            <View key={item.id} style={styles.devisCard}>
+              <View style={styles.cardTop}>
+                <View style={styles.refBadge}>
+                  <Text style={styles.refText} numberOfLines={1}>
+                    {item.reference}
+                  </Text>
+                </View>
+
+                <View style={[styles.statusBadge, { backgroundColor: st.bg }]}>
+                  <Text style={[styles.statusBadgeText, { color: st.color }]}>
+                    {st.label}
+                  </Text>
+                </View>
               </View>
 
-              <View style={styles.statusBadge}>
-                <Text style={styles.statusBadgeText}>
-                  {item.status ? item.status.toUpperCase() : 'BROUILLON'}
+              <Text style={styles.projectTitle} numberOfLines={2}>
+                {item.projectName}
+              </Text>
+
+              <View style={styles.metaRow}>
+                <User size={13} color={colors.textMuted} />
+                <Text style={styles.clientName} numberOfLines={1}>
+                  {item.clientName}
                 </Text>
               </View>
-            </View>
 
-            <Text style={styles.projectTitle}>{item.projectName}</Text>
+              <View style={styles.cardBottom}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.totalLabel}>Montant HT</Text>
+                  <Text style={styles.totalValue}>
+                    {Number(item.totalHT || 0).toLocaleString('fr-FR', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    €
+                  </Text>
+                </View>
 
-            <View style={styles.metaRow}>
-              <User size={13} color={colors.textMuted} />
-              <Text style={styles.clientName}>{item.clientName}</Text>
-            </View>
-
-            <View style={styles.cardBottom}>
-              <View>
-                <Text style={styles.totalLabel}>Montant HT</Text>
-                <Text style={styles.totalValue}>
-                  {item.totalHT.toLocaleString('fr-FR')} € HT
-                </Text>
+                <TouchableOpacity
+                  style={styles.openBtn}
+                  onPress={() =>
+                    openWebDevis(item.webEditUrl || `/dashboard/devis/${item.id}/edit`)
+                  }
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.openBtnText}>Ouvrir</Text>
+                  <ExternalLink size={13} color={colors.white} />
+                </TouchableOpacity>
               </View>
-
-              <TouchableOpacity
-                style={styles.openBtn}
-                onPress={() => openWebDevis(item.webEditUrl || `/dashboard/devis/${item.id}/edit`)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.openBtnText}>Éditer sur Web</Text>
-                <ExternalLink size={13} color={colors.primary} />
-              </TouchableOpacity>
             </View>
-          </View>
-        ))
+          )
+        })
       )}
     </ScrollView>
   )
@@ -167,45 +232,90 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 32,
+    padding: 18,
+    paddingBottom: 36,
     gap: 12,
   },
-  headerInfo: {
-    marginBottom: 8,
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
   },
-  headerTitle: {
-    color: colors.white,
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  headerSub: {
+  countText: {
     color: colors.textSecondary,
     fontSize: 12,
-    marginTop: 2,
+    fontWeight: '600',
   },
-  emptyBox: {
+  refreshPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  refreshText: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  emptyCard: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 60,
-    paddingHorizontal: 20,
+    backgroundColor: colors.surface,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: 44,
+    paddingHorizontal: 24,
+    marginTop: 8,
+  },
+  emptyIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 20,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   emptyTitle: {
     color: colors.white,
     fontSize: 16,
     fontWeight: '700',
-    marginTop: 14,
+    marginTop: 16,
+    textAlign: 'center',
   },
   emptySub: {
     color: colors.textSecondary,
     fontSize: 13,
     textAlign: 'center',
-    marginTop: 6,
-    lineHeight: 18,
+    marginTop: 8,
+    lineHeight: 19,
+  },
+  emptyCta: {
+    marginTop: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 13,
+  },
+  emptyCtaText: {
+    color: colors.white,
+    fontSize: 13,
+    fontWeight: '700',
   },
   devisCard: {
     backgroundColor: colors.surface,
-    borderRadius: 18,
+    borderRadius: 20,
     padding: 16,
     borderWidth: 1,
     borderColor: colors.border,
@@ -214,59 +324,61 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    gap: 8,
+    marginBottom: 10,
   },
   refBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: colors.surfaceElevated,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
+    flexShrink: 1,
   },
   refText: {
-    color: colors.white,
-    fontSize: 12,
-    fontWeight: '800',
+    color: colors.gold,
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    fontWeight: '700',
   },
   statusBadge: {
-    backgroundColor: 'rgba(139, 92, 246, 0.12)',
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.25)',
+    borderRadius: 999,
+    flexShrink: 0,
   },
   statusBadgeText: {
-    color: colors.primary,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontSize: 11,
+    fontWeight: '700',
   },
   projectTitle: {
     color: colors.white,
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
+    lineHeight: 21,
     marginBottom: 6,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 12,
+    marginBottom: 14,
   },
   clientName: {
     color: colors.textSecondary,
     fontSize: 12,
     fontWeight: '600',
+    flex: 1,
   },
   cardBottom: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-end',
+    alignItems: 'center',
+    gap: 12,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.05)',
-    paddingTop: 10,
+    borderTopColor: colors.border,
+    paddingTop: 12,
   },
   totalLabel: {
     color: colors.textMuted,
@@ -274,24 +386,23 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   totalValue: {
-    color: colors.success,
-    fontSize: 16,
-    fontWeight: '900',
+    color: colors.white,
+    fontSize: 17,
+    fontWeight: '800',
     marginTop: 2,
   },
   openBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    backgroundColor: colors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 11,
+    flexShrink: 0,
   },
   openBtnText: {
-    color: colors.primary,
+    color: colors.white,
     fontSize: 12,
     fontWeight: '700',
   },

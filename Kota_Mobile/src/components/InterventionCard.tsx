@@ -7,7 +7,7 @@ import {
   Linking,
   Platform,
 } from 'react-native'
-import { colors } from '../theme/colors'
+import { colors, fonts } from '../theme/colors'
 import { Intervention, InterventionStatus } from '../types/planning'
 import {
   Clock,
@@ -16,7 +16,6 @@ import {
   User,
   Navigation,
   CheckCircle2,
-  AlertCircle,
   PlayCircle,
 } from 'lucide-react-native'
 
@@ -57,7 +56,7 @@ export default function InterventionCard({
           label: 'Planifié',
           color: colors.statusPlanifie,
           bg: 'rgba(56, 189, 248, 0.12)',
-          border: 'rgba(56, 189, 248, 0.25)',
+          border: 'rgba(56, 189, 248, 0.28)',
           icon: Clock,
         }
       case 'en_cours':
@@ -65,7 +64,7 @@ export default function InterventionCard({
           label: 'En cours',
           color: colors.statusEnCours,
           bg: 'rgba(245, 158, 11, 0.12)',
-          border: 'rgba(245, 158, 11, 0.25)',
+          border: 'rgba(245, 158, 11, 0.28)',
           icon: PlayCircle,
         }
       case 'termine':
@@ -73,7 +72,7 @@ export default function InterventionCard({
           label: 'Terminé',
           color: colors.statusTermine,
           bg: 'rgba(16, 185, 129, 0.12)',
-          border: 'rgba(16, 185, 129, 0.25)',
+          border: 'rgba(16, 185, 129, 0.28)',
           icon: CheckCircle2,
         }
     }
@@ -83,13 +82,13 @@ export default function InterventionCard({
   const StatusIcon = statusMeta.icon
 
   return (
-    <View style={styles.card}>
-      {/* Top Header: Time Slot & Status Pill */}
+    <View style={[styles.card, { borderLeftColor: statusMeta.color }]}>
+      {/* En-tête : Créneau horaire & Statut cliquable */}
       <View style={styles.headerRow}>
         <View style={styles.timeBadge}>
-          <Clock size={13} color={colors.primary} />
+          <Clock size={12} color={colors.gold} />
           <Text style={styles.timeText}>
-            {intervention.startTime} - {intervention.endTime}
+            {intervention.startTime} – {intervention.endTime}
           </Text>
         </View>
 
@@ -99,7 +98,7 @@ export default function InterventionCard({
             { backgroundColor: statusMeta.bg, borderColor: statusMeta.border },
           ]}
           onPress={cycleStatus}
-          activeOpacity={0.7}
+          activeOpacity={0.75}
         >
           <StatusIcon size={12} color={statusMeta.color} />
           <Text style={[styles.statusText, { color: statusMeta.color }]}>
@@ -108,26 +107,30 @@ export default function InterventionCard({
         </TouchableOpacity>
       </View>
 
-      {/* Title */}
+      {/* Titre de la mission */}
       <Text style={styles.title}>{intervention.title}</Text>
 
       {/* Chantier & Client */}
       <View style={styles.metaRow}>
-        <Building size={14} color={colors.textSecondary} />
+        <Building size={13} color={colors.textMuted} />
         <Text style={styles.chantierName} numberOfLines={1}>
           {intervention.chantierName}
         </Text>
-        <Text style={styles.bullet}>•</Text>
-        <Text style={styles.clientName} numberOfLines={1}>
-          {intervention.clientName}
-        </Text>
+        {intervention.clientName ? (
+          <>
+            <Text style={styles.bullet}>•</Text>
+            <Text style={styles.clientName} numberOfLines={1}>
+              {intervention.clientName}
+            </Text>
+          </>
+        ) : null}
       </View>
 
-      {/* Address & GPS Action */}
+      {/* Adresse & GPS */}
       {intervention.address ? (
         <View style={styles.addressContainer}>
           <View style={styles.addressLeft}>
-            <MapPin size={14} color={colors.textMuted} />
+            <MapPin size={13} color={colors.textMuted} style={{ marginTop: 2 }} />
             <Text style={styles.addressText} numberOfLines={2}>
               {intervention.address}
             </Text>
@@ -136,29 +139,31 @@ export default function InterventionCard({
           <TouchableOpacity
             style={styles.gpsButton}
             onPress={openGPS}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
           >
-            <Navigation size={13} color={colors.cyan} />
+            <Navigation size={12} color={colors.cyan} />
             <Text style={styles.gpsButtonText}>GPS</Text>
           </TouchableOpacity>
         </View>
       ) : null}
 
-      {/* Notes */}
+      {/* Consignes / Notes */}
       {intervention.notes ? (
         <View style={styles.notesBox}>
           <Text style={styles.notesText}>{intervention.notes}</Text>
         </View>
       ) : null}
 
-      {/* Footer: Technicien */}
+      {/* Pied de carte */}
       <View style={styles.footerRow}>
         <View style={styles.techWrapper}>
           <User size={12} color={colors.textMuted} />
-          <Text style={styles.techText}>{intervention.technicien}</Text>
+          <Text style={styles.techText} numberOfLines={1}>
+            {intervention.technicien}
+          </Text>
         </View>
-        <TouchableOpacity onPress={cycleStatus} style={styles.toggleHint}>
-          <Text style={styles.toggleHintText}>Toucher statut pour changer ↻</Text>
+        <TouchableOpacity onPress={cycleStatus} activeOpacity={0.7}>
+          <Text style={styles.toggleHintText}>Changer statut ↻</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -169,36 +174,34 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
     borderRadius: 18,
-    padding: 16,
-    marginBottom: 14,
+    padding: 15,
+    marginBottom: 12,
     borderWidth: 1,
     borderColor: colors.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 5,
-    elevation: 3,
+    borderLeftWidth: 3.5,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 10,
   },
   timeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(139, 92, 246, 0.12)',
+    backgroundColor: colors.surfaceElevated,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.25)',
+    borderColor: colors.border,
   },
   timeText: {
     color: colors.text,
-    fontSize: 12,
+    fontFamily: fonts.mono,
+    fontSize: 11,
     fontWeight: '700',
   },
   statusPill: {
@@ -206,8 +209,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 20,
+    paddingVertical: 5,
+    borderRadius: 999,
     borderWidth: 1,
   },
   statusText: {
@@ -216,9 +219,9 @@ const styles = StyleSheet.create({
   },
   title: {
     color: colors.white,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
-    lineHeight: 22,
+    lineHeight: 21,
     marginBottom: 8,
   },
   metaRow: {
@@ -245,35 +248,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    gap: 10,
+    backgroundColor: colors.background,
     borderRadius: 12,
     padding: 10,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: colors.border,
   },
   addressLeft: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    alignItems: 'flex-start',
+    gap: 7,
     flex: 1,
-    paddingRight: 8,
+    minWidth: 0,
   },
   addressText: {
+    flex: 1,
+    flexShrink: 1,
     color: colors.textSecondary,
     fontSize: 12,
-    lineHeight: 16,
+    lineHeight: 17,
   },
   gpsButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(6, 182, 212, 0.12)',
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingVertical: 7,
+    borderRadius: 9,
     borderWidth: 1,
-    borderColor: 'rgba(6, 182, 212, 0.3)',
+    borderColor: 'rgba(56, 189, 248, 0.28)',
+    flexShrink: 0,
   },
   gpsButtonText: {
     color: colors.cyan,
@@ -281,44 +288,42 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   notesBox: {
-    backgroundColor: 'rgba(255, 255, 255, 0.02)',
-    borderLeftWidth: 3,
-    borderLeftColor: colors.primary,
+    backgroundColor: colors.surfaceHighlight,
+    borderRadius: 10,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 4,
+    paddingVertical: 8,
     marginBottom: 10,
   },
   notesText: {
     color: colors.textSecondary,
     fontSize: 12,
-    fontStyle: 'italic',
+    lineHeight: 17,
   },
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.05)',
-    paddingTop: 8,
-    marginTop: 2,
+    borderTopColor: colors.border,
+    paddingTop: 10,
   },
   techWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
   },
   techText: {
     color: colors.textMuted,
     fontSize: 11,
     fontWeight: '600',
-  },
-  toggleHint: {
-    paddingVertical: 2,
+    flexShrink: 1,
   },
   toggleHintText: {
-    color: colors.textMuted,
-    fontSize: 10,
-    fontWeight: '500',
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: '700',
   },
 })

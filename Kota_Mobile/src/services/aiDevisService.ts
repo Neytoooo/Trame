@@ -2,6 +2,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { ExtractedDevisData, CreatedDevisSummary } from '../types/devis'
 import { getGeminiApiKey, getKotaApiUrl } from '../config/env'
+import { getAuthHeaders } from './authService'
 
 const STORAGE_DEVIS_KEY = '@kota_created_devis'
 
@@ -12,7 +13,10 @@ async function saveDevisToLocalHistory(summary: CreatedDevisSummary) {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_DEVIS_KEY)
     const list: CreatedDevisSummary[] = raw ? JSON.parse(raw) : []
-    const updated = [summary, ...list.filter((d) => d.id !== summary.id && d.reference !== summary.reference)].slice(0, 30)
+    const updated = [
+      summary,
+      ...list.filter((d) => d.id !== summary.id && d.reference !== summary.reference),
+    ].slice(0, 30)
     await AsyncStorage.setItem(STORAGE_DEVIS_KEY, JSON.stringify(updated))
   } catch {
     // Non-bloquant
@@ -21,7 +25,7 @@ async function saveDevisToLocalHistory(summary: CreatedDevisSummary) {
 
 /**
  * Analyse une photo de notes manuscrites via Gemini Vision
- * et génère automatiquement le devis dans la base KOTA Web avec notification.
+ * et génère automatiquement le devis dans l'entreprise connectée sur KOTA Web.
  */
 export async function analyzePhotoAndCreateDevis(
   base64Image: string,
@@ -33,19 +37,19 @@ export async function analyzePhotoAndCreateDevis(
   extracted?: ExtractedDevisData
   error?: string
 }> {
-  const kotaApiUrl = await getKotaApiUrl()
+  const [kotaApiUrl, headers] = await Promise.all([
+    getKotaApiUrl(),
+    getAuthHeaders({ 'Content-Type': 'application/json' }),
+  ])
 
-  // 1. Tenter l'analyse directe par l'API KOTA Web
+  // 1. Tenter l'analyse directe par l'API KOTA Web (authentifiée sur l'entreprise)
   try {
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 25000)
 
     const response = await fetch(`${kotaApiUrl}/api/mobile/devis/from-photo`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Bypass-Tunnel-Reminder': 'true',
-      },
+      headers,
       body: JSON.stringify({
         imageBase64: base64Image,
         mimeType,
@@ -68,12 +72,22 @@ export async function analyzePhotoAndCreateDevis(
       }
     }
   } catch (apiErr: any) {
-    console.log('Serveur KOTA non joignable immédiatement, analyse via Gemini direct sur le téléphone:', apiErr.message)
+    console.log(
+      'Serveur KOTA non joignable immédiatement, analyse via Gemini direct sur le téléphone:',
+      apiErr.message
+    )
   }
 
   // 2. Bascule autonome sur le téléphone : Gemini 3.5 Flash Vision
   try {
-    const apiKey = await getGeminiApiKey()
+    const apiKey = (await getGeminiApiKey()).trim()
+    if (!apiKey) {
+      return {
+        success: false,
+        error:
+          'Service d’analyse IA momentanément indisponible. Vérifiez la connexion à KOTA Web ou contactez votre administrateur.',
+      }
+    }
     const genAI = new GoogleGenerativeAI(apiKey)
 
     const prompt = `
@@ -112,8 +126,15 @@ Réponds STRICTEMENT sous ce format JSON :
 }
 `
 
-    const cleanBase64 = base64Image ? base64Image.replace(/^data:image\/[a-z]+;base64,/, '') : ''
-    const candidateModels = ['gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest']
+    const cleanBase64 = base64Image
+      ? base64Image.replace(/^data:image\/[a-z]+;base64,/, '')
+      : ''
+    const candidateModels = [
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-flash-latest',
+    ]
     let text = ''
     let lastError: any = null
 
@@ -143,6 +164,14 @@ Réponds STRICTEMENT sous ce format JSON :
         if (text) break
       } catch (err: any) {
         lastError = err
+        const msg = String(err?.message || '')
+        if (
+          msg.includes('403') ||
+          msg.toLowerCase().includes('leaked') ||
+          msg.includes('API_KEY_INVALID')
+        ) {
+          break
+        }
         console.warn(`Modèle ${modelName} indisponible, essai suivant...`, err.message)
       }
     }
@@ -169,17 +198,14 @@ Réponds STRICTEMENT sous ce format JSON :
       webEditUrl: `/dashboard/devis/dev-mob-${Date.now()}/edit`,
     }
 
-    // 3. Envoi du devis extrait vers l'API KOTA Web pour insertion en base et déclenchement de la notification
+    // 3. Envoi du devis extrait vers KOTA Web (authentifié sur l'entreprise)
     try {
       const syncController = new AbortController()
       const syncTimeout = setTimeout(() => syncController.abort(), 15000)
 
       const saveRes = await fetch(`${kotaApiUrl}/api/mobile/devis`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Bypass-Tunnel-Reminder': 'true',
-        },
+        headers,
         body: JSON.stringify({
           clientName: parsed.client_name,
           clientPhone: parsed.client_phone,
@@ -200,7 +226,10 @@ Réponds STRICTEMENT sous ce format JSON :
         }
       }
     } catch (syncErr: any) {
-      console.warn('Sync /api/mobile/devis différée (sauvegarde locale maintenue):', syncErr.message)
+      console.warn(
+        'Sync /api/mobile/devis différée (sauvegarde locale maintenue):',
+        syncErr.message
+      )
     }
 
     await saveDevisToLocalHistory(finalSummary)
@@ -212,9 +241,20 @@ Réponds STRICTEMENT sous ce format JSON :
     }
   } catch (directErr: any) {
     console.error('Erreur Gemini direct:', directErr)
+    const rawMsg = String(directErr?.message || '')
+    if (
+      rawMsg.toLowerCase().includes('leaked') ||
+      (rawMsg.includes('403') && rawMsg.toLowerCase().includes('api key'))
+    ) {
+      return {
+        success: false,
+        error:
+          'Le service IA KOTA nécessite une mise à jour côté serveur. Contactez votre administrateur KOTA.',
+      }
+    }
     return {
       success: false,
-      error: directErr.message || 'Impossible d\'analyser la photo.',
+      error: rawMsg || "Impossible d'analyser la photo.",
     }
   }
 }

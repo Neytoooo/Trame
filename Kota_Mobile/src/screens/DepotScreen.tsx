@@ -11,7 +11,7 @@ import {
   Alert,
 } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
-import { colors } from '../theme/colors'
+import { colors, fonts } from '../theme/colors'
 import { DepotPhoto, DepotPhotoCategory } from '../types/depot'
 import {
   uploadPhotoToDepot,
@@ -25,34 +25,27 @@ import {
   Trash2,
   Tag,
   FolderArchive,
-  RefreshCw,
-  Sparkles,
-  Smartphone,
-  ExternalLink,
-  ChevronRight,
 } from 'lucide-react-native'
 
 const CATEGORIES: Array<{ key: DepotPhotoCategory; label: string; color: string }> = [
   { key: 'constat', label: 'Constat / État', color: colors.primary },
   { key: 'avant_travaux', label: 'Avant travaux', color: colors.warning },
   { key: 'en_cours', label: 'En cours', color: colors.cyan },
-  { key: 'apres_travaux', label: 'Après travaux / Réception', color: colors.success },
+  { key: 'apres_travaux', label: 'Réception', color: colors.success },
   { key: 'releve_technique', label: 'Relevé technique', color: '#818CF8' },
-  { key: 'autre', label: 'Autre', color: colors.textMuted },
+  { key: 'autre', label: 'Autre', color: colors.textSecondary },
 ]
 
 export default function DepotScreen() {
   const [selectedImage, setSelectedImage] = useState<{ uri: string; base64: string } | null>(null)
   const [devisRef, setDevisRef] = useState('')
   const [category, setCategory] = useState<DepotPhotoCategory>('constat')
-  const [title, setTitle] = useState('')
   const [notes, setNotes] = useState('')
   const [isUploading, setIsUploading] = useState(false)
   const [recentDevisList, setRecentDevisList] = useState<Array<{ reference: string; label: string }>>([])
   const [uploadedPhotos, setUploadedPhotos] = useState<DepotPhoto[]>([])
   const [lastUploaded, setLastUploaded] = useState<DepotPhoto | null>(null)
 
-  // Charger les devis récents et l'historique local au démarrage
   useEffect(() => {
     loadData()
   }, [])
@@ -66,14 +59,13 @@ export default function DepotScreen() {
     setUploadedPhotos(photos)
   }
 
-  // 1. Prendre une photo avec l'appareil photo
   const takePhoto = async () => {
     try {
       const { status } = await ImagePicker.requestCameraPermissionsAsync()
       if (status !== 'granted') {
         Alert.alert(
           'Permission requise',
-          'L\'accès à l\'appareil photo est nécessaire pour prendre des photos de chantier.'
+          "L'accès à l'appareil photo est nécessaire pour prendre des photos de chantier."
         )
         return
       }
@@ -81,7 +73,7 @@ export default function DepotScreen() {
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.6,
+        quality: 0.65,
         base64: true,
       })
 
@@ -97,19 +89,18 @@ export default function DepotScreen() {
     }
   }
 
-  // 2. Choisir une photo dans la galerie
   const pickImage = async () => {
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync()
       if (status !== 'granted') {
-        Alert.alert('Permission requise', 'L\'accès à la galerie est requis.')
+        Alert.alert('Permission requise', "L'accès à la galerie est requis.")
         return
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.6,
+        quality: 0.65,
         base64: true,
       })
 
@@ -125,21 +116,19 @@ export default function DepotScreen() {
     }
   }
 
-  // 3. Envoyer la photo vers le Dépôt KOTA Web
   const handleUpload = async () => {
     if (!selectedImage) {
-      Alert.alert('Photo requise', 'Veuillez prendre une photo ou en choisir une dans votre galerie.')
+      Alert.alert('Photo requise', 'Prenez une photo ou sélectionnez-en une dans la galerie.')
       return
     }
 
     setIsUploading(true)
-
     try {
       const res = await uploadPhotoToDepot({
         imageBase64: selectedImage.base64,
         devisReference: devisRef.trim() || undefined,
         category,
-        title: title.trim() || (devisRef ? `Photo Devis ${devisRef.toUpperCase()}` : 'Photo de chantier'),
+        title: devisRef ? `Photo Devis ${devisRef.toUpperCase()}` : 'Photo de chantier',
         notes: notes.trim() || undefined,
       })
 
@@ -147,17 +136,9 @@ export default function DepotScreen() {
         setLastUploaded(res.photo)
         setSelectedImage(null)
         setNotes('')
-        setTitle('')
         loadData()
-
-        Alert.alert(
-          'Photo ajoutée au Dépôt !',
-          devisRef
-            ? `La photo a bien été enregistrée et rattachée au devis ${devisRef.toUpperCase()} sur KOTA Web.`
-            : 'La photo a bien été enregistrée dans votre Dépôt KOTA Web.'
-        )
       } else {
-        Alert.alert('Erreur', res.error || 'Impossible d\'envoyer la photo.')
+        Alert.alert('Erreur', res.error || "Impossible d'envoyer la photo.")
       }
     } catch (e: any) {
       Alert.alert('Erreur', e.message || 'Une erreur est survenue.')
@@ -167,32 +148,36 @@ export default function DepotScreen() {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* SUCCESS BANNER DERNIÈRE PHOTO */}
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* Confirmation dernière photo */}
       {lastUploaded && (
         <View style={styles.successBanner}>
-          <CheckCircle size={20} color={colors.success} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.successTitle}>Photo Enregistrée dans le Dépôt !</Text>
+          <CheckCircle size={18} color={colors.success} style={{ flexShrink: 0 }} />
+          <View style={styles.flexText}>
+            <Text style={styles.successTitle}>Photo envoyée au Dépôt KOTA</Text>
             <Text style={styles.successSub}>
               {lastUploaded.devis_reference
-                ? `Reliée au devis ${lastUploaded.devis_reference} • Visible sur KOTA Web`
-                : 'Visible dans l\'onglet Dépôt de votre application KOTA Web'}
+                ? `Rattachée au devis ${lastUploaded.devis_reference}`
+                : 'Disponible immédiatement sur votre espace Web'}
             </Text>
           </View>
         </View>
       )}
 
-      {/* ZONE PRISE DE VUE */}
+      {/* ÉTAPE 1 : CAPTURE PHOTO */}
       <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View style={styles.iconCircle}>
-            <Camera size={18} color={colors.primary} />
+        <View style={styles.stepHeader}>
+          <View style={styles.stepBadge}>
+            <Text style={styles.stepBadgeText}>1</Text>
           </View>
-          <View>
-            <Text style={styles.cardTitle}>Prendre une Photo de Chantier</Text>
+          <View style={styles.flexText}>
+            <Text style={styles.cardTitle}>Capturer le cliché</Text>
             <Text style={styles.cardSub}>
-              Les photos sont synchronisées en direct dans l&apos;onglet Dépôt
+              Synchronisé en direct dans votre Dépôt KOTA Web
             </Text>
           </View>
         </View>
@@ -201,11 +186,12 @@ export default function DepotScreen() {
           <View style={styles.previewContainer}>
             <Image source={{ uri: selectedImage.uri }} style={styles.previewImage} />
             <TouchableOpacity
-              style={styles.deleteBadge}
+              style={styles.removeBtn}
               onPress={() => setSelectedImage(null)}
               activeOpacity={0.8}
             >
-              <Trash2 size={16} color={colors.white} />
+              <Trash2 size={14} color={colors.white} />
+              <Text style={styles.removeBtnText}>Changer</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -213,74 +199,76 @@ export default function DepotScreen() {
             <TouchableOpacity
               style={styles.photoButtonPrimary}
               onPress={takePhoto}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
             >
-              <Camera size={20} color={colors.white} />
-              <Text style={styles.buttonTextPrimary}>Appareil Photo</Text>
+              <Camera size={22} color={colors.white} />
+              <Text style={styles.buttonTextPrimary}>Appareil photo</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.photoButtonSecondary}
               onPress={pickImage}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
             >
-              <ImageIcon size={20} color={colors.textSecondary} />
+              <ImageIcon size={20} color={colors.text} />
               <Text style={styles.buttonTextSecondary}>Galerie</Text>
             </TouchableOpacity>
           </View>
         )}
       </View>
 
-      {/* RATTACHEMENT À UN DEVIS */}
+      {/* ÉTAPE 2 : CLASSEMENT & ENVOI */}
       <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View style={styles.iconCircle}>
-            <Tag size={18} color={colors.cyan} />
+        <View style={styles.stepHeader}>
+          <View style={styles.stepBadge}>
+            <Text style={styles.stepBadgeText}>2</Text>
           </View>
-          <View>
-            <Text style={styles.cardTitle}>Relier à un Devis</Text>
+          <View style={styles.flexText}>
+            <Text style={styles.cardTitle}>Relier & classer</Text>
             <Text style={styles.cardSub}>
-              Entrez le numéro du devis pour retrouver la photo en 1 clic
+              Associez la photo à un devis pour la retrouver en un clic
             </Text>
           </View>
         </View>
 
-        <Text style={styles.label}>Numéro / Réf du Devis (ex: DEV-MOB-47606)</Text>
-        <TextInput
-          style={styles.input}
-          value={devisRef}
-          onChangeText={setDevisRef}
-          placeholder="ex: DEV-MOB-47606"
-          placeholderTextColor={colors.textMuted}
-          autoCapitalize="characters"
-        />
+        <Text style={styles.label}>Référence du devis (optionnel)</Text>
+        <View style={styles.inputRow}>
+          <Tag size={15} color={colors.textMuted} style={{ flexShrink: 0 }} />
+          <TextInput
+            style={styles.inputField}
+            value={devisRef}
+            onChangeText={setDevisRef}
+            placeholder="Ex : DEV-2026-0001"
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="characters"
+          />
+        </View>
 
-        {/* Suggestions rapides des devis récents */}
         {recentDevisList.length > 0 && (
-          <View style={{ marginTop: 8 }}>
-            <Text style={styles.subLabel}>Ou choisissez un devis récent :</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
-              {recentDevisList.slice(0, 5).map((d) => {
-                const isSelected = devisRef === d.reference
-                return (
-                  <TouchableOpacity
-                    key={d.reference}
-                    style={[styles.chip, isSelected && styles.chipSelected]}
-                    onPress={() => setDevisRef(isSelected ? '' : d.reference)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[styles.chipText, isSelected && styles.chipTextSelected]}>
-                      {d.reference}
-                    </Text>
-                  </TouchableOpacity>
-                )
-              })}
-            </ScrollView>
-          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsRow}
+          >
+            {recentDevisList.slice(0, 6).map((d) => {
+              const isSelected = devisRef === d.reference
+              return (
+                <TouchableOpacity
+                  key={d.reference}
+                  style={[styles.chip, isSelected && styles.chipSelected]}
+                  onPress={() => setDevisRef(isSelected ? '' : d.reference)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.chipText, isSelected && styles.chipTextSelected]}>
+                    {d.reference}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
+          </ScrollView>
         )}
 
-        {/* CATÉGORIE DE PHOTO */}
-        <Text style={[styles.label, { marginTop: 14 }]}>Type de Cliché</Text>
+        <Text style={[styles.label, { marginTop: 14 }]}>Type de cliché</Text>
         <View style={styles.catGrid}>
           {CATEGORIES.map((cat) => {
             const isSelected = category === cat.key
@@ -289,15 +277,19 @@ export default function DepotScreen() {
                 key={cat.key}
                 style={[
                   styles.catButton,
-                  isSelected && { borderColor: cat.color, backgroundColor: `${cat.color}20` },
+                  isSelected && {
+                    borderColor: cat.color,
+                    backgroundColor: `${cat.color}1F`,
+                  },
                 ]}
                 onPress={() => setCategory(cat.key)}
-                activeOpacity={0.7}
+                activeOpacity={0.75}
               >
+                <View style={[styles.catDot, { backgroundColor: cat.color }]} />
                 <Text
                   style={[
                     styles.catButtonText,
-                    isSelected && { color: cat.color, fontWeight: '700' },
+                    isSelected && { color: colors.white, fontWeight: '700' },
                   ]}
                 >
                   {cat.label}
@@ -307,19 +299,17 @@ export default function DepotScreen() {
           })}
         </View>
 
-        {/* NOTES ET OBSERVATIONS */}
-        <Text style={[styles.label, { marginTop: 14 }]}>Observations / Cotes (Optionnel)</Text>
+        <Text style={[styles.label, { marginTop: 14 }]}>Observations (optionnel)</Text>
         <TextInput
-          style={[styles.input, styles.textArea]}
+          style={styles.textArea}
           value={notes}
           onChangeText={setNotes}
-          placeholder="Détails du relevé, état des murs, fissure constatée..."
+          placeholder="Détails du relevé, zone, cotes ou anomalie…"
           placeholderTextColor={colors.textMuted}
           multiline
           numberOfLines={3}
         />
 
-        {/* BOUTON ENVOI */}
         <TouchableOpacity
           style={[
             styles.submitButton,
@@ -327,16 +317,16 @@ export default function DepotScreen() {
           ]}
           onPress={handleUpload}
           disabled={!selectedImage || isUploading}
-          activeOpacity={0.8}
+          activeOpacity={0.85}
         >
           {isUploading ? (
             <ActivityIndicator size="small" color={colors.white} />
           ) : (
             <>
-              <FolderArchive size={18} color={colors.white} />
-              <Text style={styles.submitButtonText}>
+              <FolderArchive size={17} color={colors.white} />
+              <Text style={styles.submitButtonText} numberOfLines={1}>
                 {devisRef
-                  ? `Envoyer au Dépôt (Devis ${devisRef.toUpperCase()})`
+                  ? `Envoyer vers ${devisRef.toUpperCase()}`
                   : 'Envoyer au Dépôt KOTA'}
               </Text>
             </>
@@ -344,30 +334,33 @@ export default function DepotScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* GALERIE DES DERNIÈRES PHOTOS ENVOYÉES */}
+      {/* DERNIÈRES PHOTOS */}
       {uploadedPhotos.length > 0 && (
         <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <View style={styles.iconCircle}>
-              <FolderArchive size={18} color={colors.primary} />
+          <View style={styles.stepHeader}>
+            <View style={styles.iconBox}>
+              <FolderArchive size={16} color={colors.gold} />
             </View>
-            <View>
-              <Text style={styles.cardTitle}>Dernières Photos Envoyées</Text>
+            <View style={styles.flexText}>
+              <Text style={styles.cardTitle}>Récemment envoyées</Text>
               <Text style={styles.cardSub}>
-                {uploadedPhotos.length} photo{uploadedPhotos.length > 1 ? 's' : ''} synchronisée{uploadedPhotos.length > 1 ? 's' : ''} au Dépôt
+                {uploadedPhotos.length} photo{uploadedPhotos.length > 1 ? 's' : ''} synchronisée
+                {uploadedPhotos.length > 1 ? 's' : ''}
               </Text>
             </View>
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.galleryScroll}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             {uploadedPhotos.slice(0, 8).map((photo) => (
               <View key={photo.id} style={styles.galleryItem}>
                 <Image source={{ uri: photo.image_url }} style={styles.galleryThumb} />
-                {photo.devis_reference && (
+                {photo.devis_reference ? (
                   <View style={styles.galleryBadge}>
-                    <Text style={styles.galleryBadgeText}>{photo.devis_reference}</Text>
+                    <Text style={styles.galleryBadgeText} numberOfLines={1}>
+                      {photo.devis_reference}
+                    </Text>
                   </View>
-                )}
+                ) : null}
               </View>
             ))}
           </ScrollView>
@@ -383,9 +376,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   content: {
-    padding: 16,
-    paddingBottom: 40,
-    gap: 14,
+    padding: 18,
+    paddingBottom: 36,
+    gap: 16,
+  },
+  flexText: {
+    flex: 1,
+    minWidth: 0,
   },
   successBanner: {
     flexDirection: 'row',
@@ -393,9 +390,9 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 14,
     borderRadius: 16,
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    backgroundColor: 'rgba(16, 185, 129, 0.10)',
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    borderColor: 'rgba(16, 185, 129, 0.28)',
   },
   successTitle: {
     fontSize: 13,
@@ -403,9 +400,10 @@ const styles = StyleSheet.create({
     color: colors.success,
   },
   successSub: {
-    fontSize: 11,
+    fontSize: 12,
     color: colors.textSecondary,
     marginTop: 2,
+    lineHeight: 16,
   },
   card: {
     backgroundColor: colors.surface,
@@ -414,19 +412,39 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  cardHeader: {
+  stepHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     marginBottom: 14,
   },
-  iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: colors.surfaceLight,
+  stepBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    backgroundColor: colors.primaryGlow,
+    borderWidth: 1,
+    borderColor: colors.borderAccent,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  stepBadgeText: {
+    color: colors.white,
+    fontFamily: fonts.mono,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  iconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   cardTitle: {
     fontSize: 15,
@@ -434,22 +452,23 @@ const styles = StyleSheet.create({
     color: colors.white,
   },
   cardSub: {
-    fontSize: 11,
-    color: colors.textMuted,
+    fontSize: 12,
+    color: colors.textSecondary,
     marginTop: 2,
+    lineHeight: 17,
   },
   buttonsRow: {
     flexDirection: 'row',
     gap: 10,
   },
   photoButtonPrimary: {
-    flex: 1,
+    flex: 1.3,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     backgroundColor: colors.primary,
-    paddingVertical: 14,
+    paddingVertical: 15,
     borderRadius: 14,
   },
   buttonTextPrimary: {
@@ -463,102 +482,134 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: colors.surfaceLight,
-    paddingVertical: 14,
+    backgroundColor: colors.surfaceElevated,
+    paddingVertical: 15,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderLight,
   },
   buttonTextSecondary: {
-    color: colors.textSecondary,
+    color: colors.text,
     fontWeight: '600',
     fontSize: 13,
   },
   previewContainer: {
     position: 'relative',
-    height: 180,
-    borderRadius: 14,
+    height: 195,
+    borderRadius: 15,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.borderLight,
   },
   previewImage: {
     width: '100%',
     height: '100%',
     resizeMode: 'cover',
   },
-  deleteBadge: {
+  removeBtn: {
     position: 'absolute',
-    top: 8,
-    right: 8,
-    backgroundColor: 'rgba(239, 68, 68, 0.85)',
-    padding: 8,
-    borderRadius: 10,
+    top: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(7, 11, 18, 0.82)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+  },
+  removeBtnText: {
+    color: colors.white,
+    fontSize: 12,
+    fontWeight: '700',
   },
   label: {
     fontSize: 12,
     fontWeight: '600',
     color: colors.textSecondary,
-    marginBottom: 6,
+    marginBottom: 7,
   },
-  subLabel: {
-    fontSize: 11,
-    color: colors.textMuted,
-    marginBottom: 6,
-  },
-  input: {
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+  },
+  inputField: {
+    flex: 1,
+    paddingVertical: 11,
     color: colors.white,
+    fontFamily: fonts.mono,
     fontSize: 13,
     fontWeight: '600',
   },
-  textArea: {
-    height: 70,
-    textAlignVertical: 'top',
-  },
-  chipsScroll: {
-    flexDirection: 'row',
+  chipsRow: {
+    paddingTop: 10,
+    gap: 8,
   },
   chip: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: colors.surfaceLight,
+    borderRadius: 999,
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
     borderColor: colors.border,
-    marginRight: 6,
   },
   chipSelected: {
-    backgroundColor: `${colors.primary}30`,
+    backgroundColor: colors.primaryGlow,
     borderColor: colors.primary,
   },
   chipText: {
+    fontFamily: fonts.mono,
     fontSize: 11,
     fontWeight: '600',
     color: colors.textSecondary,
   },
   chipTextSelected: {
-    color: colors.primary,
+    color: colors.white,
   },
   catGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    gap: 8,
   },
   catButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: colors.surfaceLight,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
   },
+  catDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 99,
+  },
   catButtonText: {
-    fontSize: 11,
+    fontSize: 12,
+    fontWeight: '500',
     color: colors.textSecondary,
+  },
+  textArea: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    padding: 12,
+    color: colors.white,
+    fontSize: 13,
+    minHeight: 74,
+    textAlignVertical: 'top',
   },
   submitButton: {
     flexDirection: 'row',
@@ -567,27 +618,26 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: colors.primary,
     paddingVertical: 14,
+    paddingHorizontal: 16,
     borderRadius: 14,
     marginTop: 16,
   },
   submitButtonDisabled: {
-    opacity: 0.5,
+    opacity: 0.45,
   },
   submitButtonText: {
     color: colors.white,
     fontWeight: '700',
     fontSize: 13,
-  },
-  galleryScroll: {
-    flexDirection: 'row',
+    flexShrink: 1,
   },
   galleryItem: {
     position: 'relative',
-    width: 90,
-    height: 90,
-    borderRadius: 12,
+    width: 92,
+    height: 92,
+    borderRadius: 13,
     overflow: 'hidden',
-    marginRight: 8,
+    marginRight: 10,
     backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
@@ -599,17 +649,19 @@ const styles = StyleSheet.create({
   },
   galleryBadge: {
     position: 'absolute',
-    bottom: 4,
-    left: 4,
-    right: 4,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    borderRadius: 4,
-    paddingVertical: 1,
+    bottom: 5,
+    left: 5,
+    right: 5,
+    backgroundColor: 'rgba(7, 11, 18, 0.82)',
+    borderRadius: 5,
+    paddingVertical: 2,
+    paddingHorizontal: 4,
     alignItems: 'center',
   },
   galleryBadgeText: {
+    fontFamily: fonts.mono,
     fontSize: 8,
-    fontWeight: 'bold',
-    color: colors.white,
+    fontWeight: '700',
+    color: colors.gold,
   },
 })
