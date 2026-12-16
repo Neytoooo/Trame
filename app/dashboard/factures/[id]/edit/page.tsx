@@ -1,123 +1,168 @@
-import { createClient } from '@/utils/supabase/server'
-import { notFound } from 'next/navigation'
-import { ArrowLeft, User, Calendar, FileText, FileCheck } from 'lucide-react'
-import Link from 'next/link'
+import { createClient, getCachedUser } from '@/utils/supabase/server'
+import { notFound, redirect } from 'next/navigation'
 import FactureEditor from '@/components/factures/FactureEditor'
+import { hydrateCompanySettings } from '@/lib/companySettingsMetadata'
+import { extractFacturePayments } from '@/lib/facturePayments'
+import {
+    extractSourceDevisRefFromFactureRef,
+    mergeDevisPhotosIntoFactureItems,
+} from '@/lib/facturePhotoSync'
+import { getCurrentUserRoleAction } from '@/app/actions/users'
+import { getRolePermissions } from '@/lib/permissions'
 
-export default async function EditFacturePage({ params }: { params: Promise<{ id: string }> }) {
+export const dynamic = 'force-dynamic'
+
+export default async function EditFacturePage({
+    params,
+}: {
+    params: Promise<{ id: string }>
+}) {
+    const user = await getCachedUser()
+    if (!user?.email) redirect('/')
+    const roleInfo = await getCurrentUserRoleAction(user.email)
+    if (!getRolePermissions(roleInfo.role).canAccessFactures) {
+        redirect('/dashboard')
+    }
+
     const { id } = await params
     const supabase = await createClient()
 
-    // 1. Récupérer la Facture + Client + Chantier
+    // 1. Récupérer la Facture + Client (avec email) + Chantier
     const { data: facture, error } = await supabase
         .from('factures')
         .select(`
-      *,
-      chantiers (
-        id,
-        name,
-        clients ( id, name, address_line1, city, zip_code )
-      )
-    `)
+            *,
+            chantiers (
+                id,
+                name,
+                clients ( id, name, email, billing_email, address_line1, city, zip_code )
+            )
+        `)
         .eq('id', id)
         .single()
 
     if (error || !facture) return notFound()
 
-    // 2. Récupérer les lignes de la facture
-    const { data: items } = await supabase
-        .from('factures_items')
-        .select('*')
-        .eq('facture_id', id)
-        .order('created_at', { ascending: true })
+    // 2. Récupérer les lignes et les paramètres entreprise en parallèle
+    const [itemsRes, companyRes] = await Promise.all([
+        supabase
+            .from('factures_items')
+            .select('*')
+            .eq('facture_id', id)
+            .order('created_at', { ascending: true }),
+        supabase.from('company_settings').select('*').maybeSingle(),
+    ])
 
-    // 2.5 Enrichissement avec les composants (Pour les Ouvrages)
-    let enrichedItems = items || []
+    const items = itemsRes.data || []
+    let enrichedItems = items
 
-    if (items && items.length > 0) {
+    // 2.5 Enrichissement avec les composants d'ouvrages (lecture seule)
+    if (items.length > 0) {
         const parentIds = items.map((i: any) => i.article_id).filter(Boolean)
-
         if (parentIds.length > 0) {
-            // A. Récupérer les liaisons
-            const { data: liaisons } = await supabase
-                .from('article_composants')
-                .select('parent_article_id, child_article_id, quantity')
-                .in('parent_article_id', parentIds)
+            try {
+                const { data: liaisons } = await supabase
+                    .from('article_composants')
+                    .select('parent_article_id, child_article_id, quantity')
+                    .in('parent_article_id', parentIds)
 
-            if (liaisons && liaisons.length > 0) {
-                // B. Récupérer les infos des enfants
-                const childIds = liaisons.map((l: any) => l.child_article_id)
-                const { data: childArticles } = await supabase
-                    .from('articles')
-                    .select('id, name, unit')
-                    .in('id', childIds)
+                if (liaisons && liaisons.length > 0) {
+                    const childIds = liaisons.map((l: any) => l.child_article_id)
+                    const { data: childArticles } = await supabase
+                        .from('articles')
+                        .select('id, name, unit')
+                        .in('id', childIds)
 
-                // C. Mapper le tout
-                enrichedItems = items.map((item: any) => {
-                    const itemLiaisons = liaisons.filter((l: any) => l.parent_article_id === item.article_id)
-                    if (itemLiaisons.length > 0) {
-                        const components = itemLiaisons.map((l: any) => {
-                            const child = childArticles?.find((c: any) => c.id === l.child_article_id)
-                            return {
-                                name: child?.name || 'Inconnu',
-                                quantity: l.quantity,
-                                unit: child?.unit || 'u'
-                            }
-                        })
-                        return { ...item, components }
-                    }
-                    return item
-                })
+                    enrichedItems = items.map((item: any) => {
+                        const itemLiaisons = liaisons.filter(
+                            (l: any) => l.parent_article_id === item.article_id
+                        )
+                        if (itemLiaisons.length > 0) {
+                            const components = itemLiaisons.map((l: any) => {
+                                const child = childArticles?.find(
+                                    (c: any) => c.id === l.child_article_id
+                                )
+                                return {
+                                    name: child?.name || 'Composant',
+                                    quantity: l.quantity,
+                                    unit: child?.unit || 'u',
+                                }
+                            })
+                            return { ...item, components }
+                        }
+                        return item
+                    })
+                }
+            } catch {
+                // ignore
             }
         }
     }
 
-    // 3. Articles pour le sélecteur (si on le réactive plus tard)
-    const { data: allArticles } = await supabase
-        .from('articles')
-        .select('id, name, category, price_ht, unit')
-        .order('name')
+    // 2.6 Synchronisation automatique des photos depuis le devis source
+    // (fonctionne immédiatement même sur les factures déjà générées ou sans migration SQL)
+    let sourceDevisId: string | null = facture.devis_id || null
+    let sourceDevisItems: any[] = []
+    try {
+        if (!sourceDevisId) {
+            const guessedRef = extractSourceDevisRefFromFactureRef(facture.reference)
+            if (guessedRef) {
+                const { data: matchedDevis } = await supabase
+                    .from('devis')
+                    .select('id')
+                    .eq('reference', guessedRef)
+                    .maybeSingle()
+                if (matchedDevis?.id) sourceDevisId = matchedDevis.id
+            }
+        }
+        if (!sourceDevisId && facture.chantier_id) {
+            const { data: latestChantierDevis } = await supabase
+                .from('devis')
+                .select('id')
+                .eq('chantier_id', facture.chantier_id)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle()
+            if (latestChantierDevis?.id) sourceDevisId = latestChantierDevis.id
+        }
+        if (sourceDevisId) {
+            const { data: dItems } = await supabase
+                .from('devis_items')
+                .select('*')
+                .eq('devis_id', sourceDevisId)
+                .order('position', { ascending: true })
+            if (dItems) sourceDevisItems = dItems
+        }
+    } catch {
+        // non bloquant
+    }
+
+    enrichedItems = mergeDevisPhotosIntoFactureItems(enrichedItems, sourceDevisItems)
 
     const client = facture.chantiers?.clients
+    const initialCompanySettings = companyRes.data
+        ? hydrateCompanySettings(companyRes.data)
+        : null
+    const initialPayments = extractFacturePayments(facture)
 
     return (
-        <div className="h-full flex flex-col gap-2.5 overflow-hidden animate-in fade-in duration-300">
-
-            {/* HEADER NAVIGATION */}
-            <div className="flex items-center justify-between shrink-0">
-                <Link href={`/dashboard/factures`} className="inline-flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131B2A] px-3.5 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors dark:text-slate-300 dark:hover:text-white shadow-xs hover:border-slate-300 dark:hover:border-slate-700">
-                    <ArrowLeft size={14} />
-                    Retour aux factures
-                </Link>
-                <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-indigo-500/10 border border-indigo-500/20 px-3 py-0.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wide">
-                        Facture {facture.type ? `(${facture.type})` : ''}
-                    </span>
-                    {facture.status === 'payee' && (
-                        <span className="rounded-full bg-emerald-500/10 border border-emerald-500/20 px-3 py-0.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wide">
-                            Payée
-                        </span>
-                    )}
-                </div>
-            </div>
-
-            {/* L'ÉDITEUR PREND LE RELAIS (Prend tout l'espace disponible sans dépasser) */}
-            <div className="flex-1 min-h-0 flex flex-col">
-                <FactureEditor
-                    initialItems={enrichedItems}
-                    factureId={facture.id}
-                    articles={allArticles || []}
-                    initialReference={facture.reference}
-                    initialStatus={facture.status}
-                    initialDateEcheance={facture.date_echeance}
-                    initialType={facture.type || 'standard'} // Default to standard if null
-                    initialSituationIndex={facture.situation_index}
-                    chantierName={facture.chantiers?.name}
-                    client={client}
-                    dateEmission={facture.date_emission}
-                />
-            </div>
-
+        <div className="h-full flex flex-col overflow-hidden animate-in fade-in duration-200">
+            <FactureEditor
+                initialItems={enrichedItems}
+                factureId={facture.id}
+                devisId={sourceDevisId}
+                chantierId={facture.chantiers?.id || null}
+                initialReference={facture.reference}
+                initialStatus={facture.status}
+                initialDateEcheance={facture.date_echeance}
+                initialType={facture.type || 'standard'}
+                initialSituationIndex={facture.situation_index}
+                initialPayments={initialPayments}
+                chantierName={facture.chantiers?.name}
+                client={client}
+                dateEmission={facture.date_emission}
+                initialCompanySettings={initialCompanySettings}
+            />
         </div>
     )
 }
