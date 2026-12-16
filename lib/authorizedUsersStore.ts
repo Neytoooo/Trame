@@ -5,144 +5,21 @@ import type { AuthorizedUser, UserRole, UserAccessStatus } from '@/types/users'
 const DATA_DIR = path.join(process.cwd(), 'data')
 const FILE_PATH = path.join(DATA_DIR, 'authorized_users.json')
 
-// 6 Comptes de test professionnels pré-configurés avec rôles distincts BTP
-const DEFAULT_TEST_USERS: AuthorizedUser[] = [
-    {
-        id: 'usr-mattis-admin',
-        email: 'mattiskhn@gmail.com',
-        role: 'admin',
-        first_name: 'Mattis',
-        last_name: 'Khn',
-        phone: '06 12 34 56 78',
-        status: 'actif',
-        manager_id: null,
-        created_by: null,
-        invited_at: '2026-10-01T08:00:00.000Z',
-        last_login_at: new Date().toISOString(),
-        created_at: '2026-10-01T08:00:00.000Z',
-        updated_at: new Date().toISOString()
-    },
-    {
-        id: 'usr-mattis-metreur',
-        email: 'mattiskhn2@gmail.com',
-        role: 'metreur',
-        first_name: 'Mattis',
-        last_name: 'Khn (Second)',
-        phone: '06 98 76 54 32',
-        status: 'actif',
-        manager_id: 'usr-mattis-admin',
-        created_by: 'usr-mattis-admin',
-        invited_at: '2026-10-05T09:30:00.000Z',
-        last_login_at: new Date().toISOString(),
-        created_at: '2026-10-05T09:30:00.000Z',
-        updated_at: new Date().toISOString()
-    },
-    {
-        id: 'usr-thomas-ca',
-        email: 'thomas.laurent@trame-btp.fr',
-        role: 'charge_affaires',
-        first_name: 'Thomas',
-        last_name: 'Laurent',
-        phone: '06 45 12 89 23',
-        status: 'actif',
-        manager_id: 'usr-mattis-admin',
-        created_by: 'usr-mattis-admin',
-        invited_at: '2026-10-10T10:00:00.000Z',
-        last_login_at: '2026-10-22T14:30:00.000Z',
-        created_at: '2026-10-10T10:00:00.000Z',
-        updated_at: '2026-10-22T14:30:00.000Z'
-    },
-    {
-        id: 'usr-sophie-ct',
-        email: 'sophie.martinez@trame-btp.fr',
-        role: 'conducteur_travaux',
-        first_name: 'Sophie',
-        last_name: 'Martinez',
-        phone: '06 78 45 12 90',
-        status: 'actif',
-        manager_id: 'usr-mattis-admin',
-        created_by: 'usr-mattis-admin',
-        invited_at: '2026-10-12T11:15:00.000Z',
-        last_login_at: '2026-10-23T08:45:00.000Z',
-        created_at: '2026-10-12T11:15:00.000Z',
-        updated_at: '2026-10-23T08:45:00.000Z'
-    },
-    {
-        id: 'usr-nicolas-chef',
-        email: 'nicolas.dupuis@trame-btp.fr',
-        role: 'chef_chantier',
-        first_name: 'Nicolas',
-        last_name: 'Dupuis',
-        phone: '06 33 21 87 65',
-        status: 'actif',
-        manager_id: 'usr-sophie-ct',
-        created_by: 'usr-mattis-admin',
-        invited_at: '2026-10-15T14:00:00.000Z',
-        last_login_at: '2026-10-23T07:15:00.000Z',
-        created_at: '2026-10-15T14:00:00.000Z',
-        updated_at: '2026-10-23T07:15:00.000Z'
-    },
-    {
-        id: 'usr-claire-compta',
-        email: 'claire.bernard@trame-btp.fr',
-        role: 'comptabilite',
-        first_name: 'Claire',
-        last_name: 'Bernard',
-        phone: '06 54 89 63 21',
-        status: 'actif',
-        manager_id: 'usr-mattis-admin',
-        created_by: 'usr-mattis-admin',
-        invited_at: '2026-10-18T09:00:00.000Z',
-        last_login_at: '2026-10-22T17:20:00.000Z',
-        created_at: '2026-10-18T09:00:00.000Z',
-        updated_at: '2026-10-22T17:20:00.000Z'
-    }
-]
-
 function ensureInitialized(): AuthorizedUser[] {
     try {
         if (!fs.existsSync(DATA_DIR)) {
             fs.mkdirSync(DATA_DIR, { recursive: true })
         }
         if (!fs.existsSync(FILE_PATH)) {
-            fs.writeFileSync(FILE_PATH, JSON.stringify(DEFAULT_TEST_USERS, null, 2), 'utf-8')
-            return DEFAULT_TEST_USERS
+            fs.writeFileSync(FILE_PATH, '[]', 'utf-8')
+            return []
         }
         const content = fs.readFileSync(FILE_PATH, 'utf-8')
-        const parsed = JSON.parse(content) as AuthorizedUser[]
-
-        // S'assurer que le compte administrateur principal existe toujours pour éviter tout blocage
-        let modified = false
-        const adminEmail = 'mattiskhn@gmail.com'
-        const adminIdx = parsed.findIndex(u => u.email.toLowerCase() === adminEmail)
-        if (adminIdx === -1) {
-            parsed.unshift({
-                id: 'usr-mattis-admin',
-                email: adminEmail,
-                role: 'admin',
-                first_name: 'Mattis',
-                last_name: 'Khn',
-                phone: '06 12 34 56 78',
-                status: 'actif',
-                created_by: null,
-                invited_at: '2026-10-01T08:00:00.000Z',
-                last_login_at: new Date().toISOString(),
-                created_at: '2026-10-01T08:00:00.000Z',
-                updated_at: new Date().toISOString()
-            })
-            modified = true
-        } else if (parsed[adminIdx].role !== 'admin') {
-            parsed[adminIdx].role = 'admin'
-            modified = true
-        }
-
-        if (modified) {
-            fs.writeFileSync(FILE_PATH, JSON.stringify(parsed, null, 2), 'utf-8')
-        }
-        return parsed
+        const parsed = JSON.parse(content)
+        return Array.isArray(parsed) ? (parsed as AuthorizedUser[]) : []
     } catch (e) {
         console.error('Erreur lecture store authorized users:', e)
-        return DEFAULT_TEST_USERS
+        return []
     }
 }
 
@@ -165,7 +42,7 @@ export function getStoredUserByEmail(rawEmail: string): AuthorizedUser | null {
     const email = (rawEmail || '').trim().toLowerCase()
     if (!email) return null
     const users = ensureInitialized()
-    return users.find(u => u.email.toLowerCase() === email) || null
+    return users.find((u) => u.email.toLowerCase() === email) || null
 }
 
 export function addStoredUser(user: {
@@ -186,7 +63,7 @@ export function addStoredUser(user: {
 }): AuthorizedUser {
     const users = ensureInitialized()
     const email = user.email.trim().toLowerCase()
-    const existing = users.find(u => u.email.toLowerCase() === email)
+    const existing = users.find((u) => u.email.toLowerCase() === email)
     if (existing) {
         existing.role = user.role
         existing.first_name = user.first_name || existing.first_name
@@ -207,7 +84,7 @@ export function addStoredUser(user: {
     }
 
     const newUser: AuthorizedUser = {
-        id: user.id || ('usr-' + Date.now()),
+        id: user.id || 'usr-' + Date.now(),
         email,
         role: user.role,
         first_name: user.first_name || null,
@@ -220,7 +97,7 @@ export function addStoredUser(user: {
         invited_at: user.invited_at || new Date().toISOString(),
         last_login_at: user.last_login_at || null,
         created_at: user.created_at || new Date().toISOString(),
-        updated_at: user.updated_at || new Date().toISOString()
+        updated_at: user.updated_at || new Date().toISOString(),
     }
     users.unshift(newUser)
     saveUsers(users)
@@ -229,7 +106,9 @@ export function addStoredUser(user: {
 
 export function updateStoredUserManager(identifier: string, newManagerId: string | null): boolean {
     const users = ensureInitialized()
-    const user = users.find(u => u.id === identifier || u.email.toLowerCase() === identifier.toLowerCase())
+    const user = users.find(
+        (u) => u.id === identifier || u.email.toLowerCase() === identifier.toLowerCase()
+    )
     if (!user) return false
     user.manager_id = newManagerId
     user.updated_at = new Date().toISOString()
@@ -241,7 +120,7 @@ export function recordStoredUserLogin(rawEmail: string): boolean {
     const email = (rawEmail || '').trim().toLowerCase()
     if (!email) return false
     const users = ensureInitialized()
-    const user = users.find(u => u.email.toLowerCase() === email)
+    const user = users.find((u) => u.email.toLowerCase() === email)
     if (!user) return false
 
     const now = new Date().toISOString()
@@ -257,7 +136,7 @@ export function recordStoredUserLogin(rawEmail: string): boolean {
 export function updateStoredUserRole(identifier: string, newRole: UserRole): boolean {
     const users = ensureInitialized()
     const target = identifier.trim().toLowerCase()
-    const user = users.find(u => u.id === identifier || u.email.toLowerCase() === target)
+    const user = users.find((u) => u.id === identifier || u.email.toLowerCase() === target)
     if (!user) return false
     user.role = newRole
     user.updated_at = new Date().toISOString()
@@ -268,7 +147,7 @@ export function updateStoredUserRole(identifier: string, newRole: UserRole): boo
 export function updateStoredUserStatus(identifier: string, newStatus: UserAccessStatus): boolean {
     const users = ensureInitialized()
     const target = identifier.trim().toLowerCase()
-    const user = users.find(u => u.id === identifier || u.email.toLowerCase() === target)
+    const user = users.find((u) => u.id === identifier || u.email.toLowerCase() === target)
     if (!user) return false
     user.status = newStatus
     user.updated_at = new Date().toISOString()
@@ -279,7 +158,9 @@ export function updateStoredUserStatus(identifier: string, newStatus: UserAccess
 export function removeStoredUser(identifier: string): boolean {
     const users = ensureInitialized()
     const target = identifier.trim().toLowerCase()
-    const filtered = users.filter(u => u.id !== identifier && u.email.toLowerCase() !== target)
+    const filtered = users.filter(
+        (u) => u.id !== identifier && u.email.toLowerCase() !== target
+    )
     if (filtered.length === users.length) return false
     saveUsers(filtered)
     return true

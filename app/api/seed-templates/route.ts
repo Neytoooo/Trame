@@ -1,4 +1,5 @@
 import { createClient } from '@/utils/supabase/server'
+import { getCurrentUserRoleAction } from '@/app/actions/users'
 import { NextResponse } from 'next/server'
 
 const BUILTIN_TEMPLATES = [
@@ -128,7 +129,14 @@ export async function POST() {
         data: { user },
     } = await supabase.auth.getUser()
 
-    if (!user) {
+    if (!user?.email) {
+        return NextResponse.json({ error: 'Non authentifié' }, { status: 401 })
+    }
+    const roleInfo = await getCurrentUserRoleAction(user.email)
+    if (!roleInfo.isAdmin) {
+        return NextResponse.json({ error: 'Accès réservé aux administrateurs' }, { status: 403 })
+    }
+    if (false) {
         return NextResponse.json({ error: 'Non authentifié' }, { status: 401 })
     }
 

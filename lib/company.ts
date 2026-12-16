@@ -4,12 +4,15 @@ import type { Company } from '@/types/company'
 export const DEFAULT_COMPANY_ID = '00000000-0000-0000-0000-000000000001'
 
 /**
- * Récupère l'ID de l'entreprise (tenant) de l'utilisateur actuellement connecté
+ * Récupère l'ID de l'entreprise (tenant) de l'utilisateur actuellement connecté.
+ * Ne tombe JAMAIS sur l'entreprise d'un autre client.
  */
 export async function getCurrentCompanyId(supabaseClient?: any): Promise<string> {
     try {
-        const supabase = supabaseClient || await createClient()
-        const { data: { user } } = await supabase.auth.getUser()
+        const supabase = supabaseClient || (await createClient())
+        const {
+            data: { user },
+        } = await supabase.auth.getUser()
         if (!user || !user.email) return DEFAULT_COMPANY_ID
 
         // 1. Chercher dans authorized_users par email
@@ -57,21 +60,8 @@ export async function getCurrentCompanyId(supabaseClient?: any): Promise<string>
             // Ignorer
         }
 
-        // 4. Première entreprise existante
-        try {
-            const { data: firstCompany } = await supabase
-                .from('companies')
-                .select('id')
-                .order('created_at', { ascending: true })
-                .limit(1)
-                .maybeSingle()
-
-            if (firstCompany?.id) {
-                return firstCompany.id
-            }
-        } catch {
-            // Ignorer
-        }
+        // 4. Isolation stricte par utilisateur si aucune ligne companies n'est encore reliée
+        return user.id
     } catch {
         // Fallback store
     }
@@ -84,7 +74,7 @@ export async function getCurrentCompanyId(supabaseClient?: any): Promise<string>
  */
 export async function getCurrentCompany(supabaseClient?: any): Promise<Company | null> {
     try {
-        const supabase = supabaseClient || await createClient()
+        const supabase = supabaseClient || (await createClient())
         const companyId = await getCurrentCompanyId(supabase)
 
         const { data, error } = await supabase

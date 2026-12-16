@@ -29,23 +29,31 @@ export interface PlanningTeamMemberOption {
     email: string
 }
 
+export interface PlanningTenantOverride {
+    supabase: any
+    companyId: string
+    userId?: string | null
+}
+
 /**
  * Récupère toutes les données nécessaires au planning :
  * - Interventions synchronisées (Supabase / Store persistant)
  * - Liste des chantiers réels de l'entreprise
  * - Liste des techniciens / collaborateurs réels de l'entreprise
  */
-export async function getPlanningDataAction(): Promise<{
+export async function getPlanningDataAction(
+    tenantOverride?: PlanningTenantOverride
+): Promise<{
     success: boolean
     interventions: StoredIntervention[]
     chantiers: PlanningChantierOption[]
     teamMembers: PlanningTeamMemberOption[]
     error?: string
 }> {
-    const supabase = await createClient()
-    const companyId = await getCurrentCompanyId(supabase)
+    const supabase = tenantOverride?.supabase || (await createClient())
+    const companyId = tenantOverride?.companyId || (await getCurrentCompanyId(supabase))
 
-    // 1. Récupérer les chantiers réels
+    // 1. Récupérer les chantiers réels de l'entreprise
     let chantiers: PlanningChantierOption[] = []
     try {
         let chantiersQuery = supabase
@@ -72,16 +80,7 @@ export async function getPlanningDataAction(): Promise<{
         console.warn('Erreur récupération chantiers pour planning:', e)
     }
 
-    // Si aucun chantier en base, proposer des chantiers types
-    if (chantiers.length === 0) {
-        chantiers = [
-            { id: 'ch-jasmin', name: 'RESIDENCE LES JASMINS', address: '32 Rue Paul Cézanne, 78300 Poissy', clientName: 'Syndic LAMY Poissy' },
-            { id: 'ch-paris', name: '76 AVENUE DE PARIS', address: '76 Avenue de Paris, 94160 Saint-Mandé', clientName: 'Cabinet BARBEY Immobilier' },
-            { id: 'ch-plein-air', name: 'RESIDENCE PLEIN AIR', address: '14 Rue de Conflans, 78700 Conflans-Sainte-Honorine', clientName: 'FONCIA Rives de Seine' }
-        ]
-    }
-
-    // 2. Récupérer les collaborateurs réels
+    // 2. Récupérer les collaborateurs réels de l'entreprise
     let teamMembers: PlanningTeamMemberOption[] = []
     try {
         let usersQuery = supabase
@@ -110,15 +109,17 @@ export async function getPlanningDataAction(): Promise<{
         console.warn('Erreur récupération techniciens pour planning:', e)
     }
 
-    // Fallback store local si base non initialisée
+    // Fallback store local filtré par entreprise si base non initialisée
     if (teamMembers.length === 0) {
         const storedUsers = getStoredUsers()
-        teamMembers = storedUsers.filter(u => u.status !== 'suspendu').map(u => ({
-            id: u.id,
-            name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email,
-            role: u.role,
-            email: u.email
-        }))
+        teamMembers = storedUsers
+            .filter(u => u.status !== 'suspendu' && (!companyId || u.company_id === companyId))
+            .map(u => ({
+                id: u.id,
+                name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email,
+                role: u.role,
+                email: u.email
+            }))
     }
 
     // 3. Récupérer les interventions (Supabase planning_interventions + rendez_vous + fallback store)
@@ -148,75 +149,74 @@ export async function getPlanningDataAction(): Promise<{
         try {
             let rdvQuery = supabase
                 .from('rendez_vous')
-            .select(`
-                id,
-                title,
-                notes,
-                date_start,
-                date_end,
-                status,
-                chantier_id,
-                client_id,
-                user_id,
-                chantiers(name, address_line1, city),
-                clients(name)
-            `)
-            .order('date_start', { ascending: true })
+                .select(`
+                    id,
+                    title,
+                    notes,
+                    date_start,
+                    date_end,
+                    status,
+                    chantier_id,
+                    client_id,
+                    user_id,
+                    chantiers(name, address_line1, city),
+                    clients(name)
+                `)
+                .order('date_start', { ascending: true })
 
-        if (companyId) {
-            rdvQuery = rdvQuery.eq('company_id', companyId)
+            if (companyId) {
+                rdvQuery = rdvQuery.eq('company_id', companyId)
+            }
+
+            const { data: dbRdvs, error: rdvError } = await rdvQuery
+
+            if (!rdvError && dbRdvs && dbRdvs.length > 0) {
+                interventions = dbRdvs.map((r: any) => {
+                    const dStart = new Date(r.date_start)
+                    const dEnd = new Date(r.date_end)
+
+                    const dateStr = dStart.toISOString().split('T')[0]
+                    const startTime = dStart.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', hour12: false })
+                    const endTime = dEnd.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', hour12: false })
+
+                    const matchedUser = teamMembers.find(t => t.id === r.user_id)
+                    const techName = matchedUser?.name || 'Technicien assigné'
+
+                    const ch = r.chantiers
+                    const chName = ch?.name || 'Chantier'
+                    const chAddress = [ch?.address_line1, ch?.city].filter(Boolean).join(', ') || 'Adresse chantier'
+                    const clName = r.clients?.name || 'Client'
+
+                    const mappedStatus: 'planifie' | 'en_cours' | 'termine' =
+                        r.status === 'effectue' ? 'termine' : (r.status === 'en_cours' ? 'en_cours' : 'planifie')
+
+                    return {
+                        id: r.id,
+                        title: r.title,
+                        chantierName: chName,
+                        clientName: clName,
+                        address: chAddress,
+                        technicien: techName,
+                        zone: 'Île-de-France',
+                        date: dateStr,
+                        startTime,
+                        endTime,
+                        color: 'indigo',
+                        status: mappedStatus,
+                        notes: r.notes || '',
+                        chantier_id: r.chantier_id,
+                        client_id: r.client_id,
+                        user_id: r.user_id
+                    }
+                })
+            }
+        } catch (e) {
+            console.warn('Erreur lecture rendez_vous Supabase:', e)
         }
-
-        const { data: dbRdvs, error: rdvError } = await rdvQuery
-
-        if (!rdvError && dbRdvs && dbRdvs.length > 0) {
-            interventions = dbRdvs.map((r: any) => {
-                const dStart = new Date(r.date_start)
-                const dEnd = new Date(r.date_end)
-
-                const dateStr = dStart.toISOString().split('T')[0]
-                const startTime = dStart.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', hour12: false })
-                const endTime = dEnd.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', hour12: false })
-
-                // Résoudre le nom du technicien
-                const matchedUser = teamMembers.find(t => t.id === r.user_id)
-                const techName = matchedUser?.name || 'Technicien assigné'
-
-                const ch = r.chantiers
-                const chName = ch?.name || 'Chantier'
-                const chAddress = [ch?.address_line1, ch?.city].filter(Boolean).join(', ') || 'Adresse chantier'
-                const clName = r.clients?.name || 'Client'
-
-                const mappedStatus: 'planifie' | 'en_cours' | 'termine' =
-                    r.status === 'effectue' ? 'termine' : (r.status === 'en_cours' ? 'en_cours' : 'planifie')
-
-                return {
-                    id: r.id,
-                    title: r.title,
-                    chantierName: chName,
-                    clientName: clName,
-                    address: chAddress,
-                    technicien: techName,
-                    zone: 'Île-de-France',
-                    date: dateStr,
-                    startTime,
-                    endTime,
-                    color: 'indigo',
-                    status: mappedStatus,
-                    notes: r.notes || '',
-                    chantier_id: r.chantier_id,
-                    client_id: r.client_id,
-                    user_id: r.user_id
-                }
-            })
-        }
-    } catch (e) {
-        console.warn('Erreur lecture rendez_vous Supabase:', e)
-    }
     }
 
-    // Fusion intelligente sans doublon avec le store persistant
-    const localInterventions = getStoredInterventions()
+    // Fusion intelligente sans doublon avec le store persistant (filtré par companyId)
+    const localInterventions = getStoredInterventions(companyId)
     if (interventions.length === 0) {
         interventions = localInterventions
     } else {
@@ -239,25 +239,32 @@ export async function getPlanningDataAction(): Promise<{
 /**
  * Crée une nouvelle intervention planifiée
  */
-export async function createPlanningInterventionAction(payload: {
-    title: string
-    chantierName: string
-    clientName?: string
-    address?: string
-    technicien: string
-    zone?: string
-    date: string // "YYYY-MM-DD"
-    startTime: string // "HH:MM"
-    endTime: string // "HH:MM"
-    color?: 'rose' | 'blue' | 'purple' | 'emerald' | 'amber'
-    notes?: string
-    chantier_id?: string | null
-    client_id?: string | null
-    user_id?: string | null
-}): Promise<{ success: boolean; intervention?: StoredIntervention; error?: string }> {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    const companyId = await getCurrentCompanyId(supabase)
+export async function createPlanningInterventionAction(
+    payload: {
+        title: string
+        chantierName: string
+        clientName?: string
+        address?: string
+        technicien: string
+        zone?: string
+        date: string // "YYYY-MM-DD"
+        startTime: string // "HH:MM"
+        endTime: string // "HH:MM"
+        color?: 'rose' | 'blue' | 'purple' | 'emerald' | 'amber'
+        notes?: string
+        chantier_id?: string | null
+        client_id?: string | null
+        user_id?: string | null
+    },
+    tenantOverride?: PlanningTenantOverride
+): Promise<{ success: boolean; intervention?: StoredIntervention; error?: string }> {
+    const supabase = tenantOverride?.supabase || (await createClient())
+    let resolvedUserId = tenantOverride?.userId || null
+    if (!resolvedUserId) {
+        const { data: { user } } = await supabase.auth.getUser()
+        resolvedUserId = user?.id || null
+    }
+    const companyId = tenantOverride?.companyId || (await getCurrentCompanyId(supabase))
 
     // 1. Sauvegarde immédiate dans le store persistant local
     const saved = addStoredIntervention({
@@ -275,7 +282,7 @@ export async function createPlanningInterventionAction(payload: {
         notes: payload.notes || '',
         chantier_id: payload.chantier_id || null,
         client_id: payload.client_id || null,
-        user_id: payload.user_id || user?.id || null,
+        user_id: payload.user_id || resolvedUserId || null,
         company_id: companyId || null
     })
 
@@ -320,7 +327,7 @@ export async function createPlanningInterventionAction(payload: {
             date_end: endISO,
             chantier_id: payload.chantier_id || null,
             client_id: payload.client_id || null,
-            user_id: payload.user_id || user?.id || null,
+            user_id: payload.user_id || resolvedUserId || null,
             status: 'planifie',
             relance_active: true
         }
@@ -339,7 +346,11 @@ export async function createPlanningInterventionAction(payload: {
         console.warn('Sync rendez_vous Supabase ignorée:', e)
     }
 
-    revalidatePath('/dashboard/planning')
+    try {
+        revalidatePath('/dashboard/planning')
+    } catch {
+        // Ignore hors contexte RSC
+    }
     return { success: true, intervention: saved }
 }
 
@@ -348,9 +359,11 @@ export async function createPlanningInterventionAction(payload: {
  */
 export async function updatePlanningInterventionStatusAction(
     id: string,
-    status: 'planifie' | 'en_cours' | 'termine'
+    status: 'planifie' | 'en_cours' | 'termine',
+    tenantOverride?: PlanningTenantOverride
 ): Promise<{ success: boolean; error?: string }> {
-    const supabase = await createClient()
+    const supabase = tenantOverride?.supabase || (await createClient())
+    const companyId = tenantOverride?.companyId || (await getCurrentCompanyId(supabase))
 
     // 1. Mettre à jour dans le store persistant
     updateStoredInterventionStatus(id, status)
@@ -358,13 +371,15 @@ export async function updatePlanningInterventionStatusAction(
     // 2. Mettre à jour dans Supabase planning_interventions
     try {
         const client = supabase || getAppSupabaseClient()
-        await client
+        let q = client
             .from('planning_interventions')
             .update({
                 status,
                 updated_at: new Date().toISOString()
             })
             .eq('id', id)
+        if (companyId) q = q.eq('company_id', companyId)
+        await q
     } catch (e) {
         console.warn('Sync update status planning_interventions ignorée:', e)
     }
@@ -374,16 +389,22 @@ export async function updatePlanningInterventionStatusAction(
         const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
         if (isUUID) {
             const dbStatus = status === 'termine' ? 'effectue' : (status === 'en_cours' ? 'en_cours' : 'planifie')
-            await supabase
+            let q = supabase
                 .from('rendez_vous')
                 .update({ status: dbStatus })
                 .eq('id', id)
+            if (companyId) q = q.eq('company_id', companyId)
+            await q
         }
     } catch (e) {
         console.warn('Sync statut Supabase ignorée:', e)
     }
 
-    revalidatePath('/dashboard/planning')
+    try {
+        revalidatePath('/dashboard/planning')
+    } catch {
+        // Ignore
+    }
     return { success: true }
 }
 
@@ -391,9 +412,11 @@ export async function updatePlanningInterventionStatusAction(
  * Supprime une intervention du planning
  */
 export async function deletePlanningInterventionAction(
-    id: string
+    id: string,
+    tenantOverride?: PlanningTenantOverride
 ): Promise<{ success: boolean; error?: string }> {
-    const supabase = await createClient()
+    const supabase = tenantOverride?.supabase || (await createClient())
+    const companyId = tenantOverride?.companyId || (await getCurrentCompanyId(supabase))
 
     // 1. Supprimer du store persistant
     deleteStoredIntervention(id)
@@ -401,10 +424,12 @@ export async function deletePlanningInterventionAction(
     // 2. Supprimer de Supabase planning_interventions
     try {
         const client = supabase || getAppSupabaseClient()
-        await client
+        let q = client
             .from('planning_interventions')
             .delete()
             .eq('id', id)
+        if (companyId) q = q.eq('company_id', companyId)
+        await q
     } catch (e) {
         console.warn('Sync delete planning_interventions ignorée:', e)
     }
@@ -413,12 +438,18 @@ export async function deletePlanningInterventionAction(
     try {
         const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
         if (isUUID) {
-            await supabase.from('rendez_vous').delete().eq('id', id)
+            let q = supabase.from('rendez_vous').delete().eq('id', id)
+            if (companyId) q = q.eq('company_id', companyId)
+            await q
         }
     } catch (e) {
         console.warn('Sync suppression Supabase ignorée:', e)
     }
 
-    revalidatePath('/dashboard/planning')
+    try {
+        revalidatePath('/dashboard/planning')
+    } catch {
+        // Ignore
+    }
     return { success: true }
 }

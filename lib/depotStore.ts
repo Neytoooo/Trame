@@ -2,6 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import { revalidatePath } from 'next/cache'
 import { DepotPhoto, DepotStats, DepotPhotoCategory } from '@/types/depot'
+import { createClient } from '@/utils/supabase/server'
+import { DEFAULT_COMPANY_ID, getCurrentCompanyId } from '@/lib/company'
 import { getAppSupabaseClient, getCachedServerSession } from './serverAuthCache'
 import { getMobileDevis } from './mobileDevisStore'
 
@@ -37,50 +39,124 @@ export function saveBase64ImageToDisk(photoId: string, base64Data: string): stri
     }
 }
 
-// Système d'événements temps réel sans polling (Server-Sent Events)
+/**
+ * Résout le client Supabase et l'identifiant d'entreprise (tenant) actif.
+ * Priorité : session utilisateur navigateur (Next.js cookies), puis fallback session mobile.
+ */
+async function resolveTenantContext(
+    explicitCompanyId?: string | null,
+    supabaseOverride?: any,
+    userIdOverride?: string | null
+): Promise<{
+    supabase: any
+    companyId: string | null
+    userId: string | null
+}> {
+    let supabase: any = supabaseOverride || null
+    let userId: string | null = userIdOverride || null
+    let companyId: string | null = explicitCompanyId || null
+
+    if (supabase && companyId) {
+        return { supabase, companyId, userId }
+    }
+
+    if (!supabase) {
+        try {
+            const serverClient = await createClient()
+            const {
+                data: { user },
+            } = await serverClient.auth.getUser()
+            if (user) {
+                supabase = serverClient
+                if (!userId) userId = user.id
+                if (!companyId) {
+                    const resolved = await getCurrentCompanyId(serverClient)
+                    companyId = resolved
+                }
+            }
+        } catch {
+            // Hors contexte cookies (ex: appel direct mobile API)
+        }
+    }
+
+    if (!supabase) {
+        supabase = getAppSupabaseClient()
+        const cached = getCachedServerSession()
+        if (!userId) userId = cached?.userId || null
+        if (!companyId) {
+            companyId = cached?.companyId || null
+        }
+    }
+
+    return { supabase, companyId, userId }
+}
+
+// Système d'événements temps réel sans polling (Server-Sent Events) isolé par companyId
 export type DepotEvent = {
     type: 'NEW_PHOTO' | 'UPDATE_PHOTO' | 'DELETE_PHOTO' | 'CONNECTED'
+    companyId?: string | null
     photo?: DepotPhoto
     stats?: DepotStats
     deletedId?: string
 }
 
-type DepotEventCallback = (data: DepotEvent) => void
-const sseSubscribers = new Set<DepotEventCallback>()
+type DepotSubscriber = {
+    companyId: string | null
+    cb: (data: DepotEvent) => void
+}
+const sseSubscribers = new Set<DepotSubscriber>()
 
-export function subscribeToDepotEvents(cb: DepotEventCallback) {
-    sseSubscribers.add(cb)
+export function subscribeToDepotEvents(
+    cb: (data: DepotEvent) => void,
+    companyId?: string | null
+) {
+    const sub: DepotSubscriber = { companyId: companyId || null, cb }
+    sseSubscribers.add(sub)
     return () => {
-        sseSubscribers.delete(cb)
+        sseSubscribers.delete(sub)
     }
 }
 
-export function notifyDepotChange(photo: DepotPhoto, stats: DepotStats, type: 'NEW_PHOTO' | 'UPDATE_PHOTO' = 'NEW_PHOTO') {
-    for (const cb of sseSubscribers) {
+export function notifyDepotChange(
+    photo: DepotPhoto,
+    stats: DepotStats,
+    type: 'NEW_PHOTO' | 'UPDATE_PHOTO' = 'NEW_PHOTO'
+) {
+    const targetCompany = photo.company_id || null
+    for (const sub of sseSubscribers) {
+        if (sub.companyId && targetCompany && sub.companyId !== targetCompany) continue
         try {
-            cb({ type, photo, stats })
+            sub.cb({ type, companyId: targetCompany, photo, stats })
         } catch {
-            sseSubscribers.delete(cb)
+            sseSubscribers.delete(sub)
         }
     }
 }
 
-export function notifyDepotDelete(deletedId: string, stats: DepotStats) {
-    for (const cb of sseSubscribers) {
+export function notifyDepotDelete(
+    deletedId: string,
+    stats: DepotStats,
+    companyId?: string | null
+) {
+    for (const sub of sseSubscribers) {
+        if (sub.companyId && companyId && sub.companyId !== companyId) continue
         try {
-            cb({ type: 'DELETE_PHOTO', deletedId, stats })
+            sub.cb({ type: 'DELETE_PHOTO', companyId: companyId || null, deletedId, stats })
         } catch {
-            sseSubscribers.delete(cb)
+            sseSubscribers.delete(sub)
         }
     }
 }
 
-export function getStoredDepotPhotos(): DepotPhoto[] {
+export function getStoredDepotPhotos(companyId?: string | null): DepotPhoto[] {
     try {
         ensureDataDir()
         if (!fs.existsSync(DEPOT_FILE)) return []
         const raw = fs.readFileSync(DEPOT_FILE, 'utf8')
-        return JSON.parse(raw)
+        const parsed = JSON.parse(raw)
+        const all: DepotPhoto[] = Array.isArray(parsed) ? parsed : []
+        if (!companyId) return all
+        return all.filter((p) => p.company_id === companyId)
     } catch {
         return []
     }
@@ -89,27 +165,35 @@ export function getStoredDepotPhotos(): DepotPhoto[] {
 function saveStoredDepotPhotos(photos: DepotPhoto[]) {
     try {
         ensureDataDir()
-        fs.writeFileSync(DEPOT_FILE, JSON.stringify(photos.slice(0, 200), null, 2), 'utf8')
+        fs.writeFileSync(DEPOT_FILE, JSON.stringify(photos.slice(0, 500), null, 2), 'utf8')
     } catch (err) {
         console.error('Erreur écriture depot_photos.json:', err)
     }
 }
 
 /**
- * Récupère toutes les photos du dépôt (fusion Supabase + Store local persistant)
+ * Récupère les photos du dépôt STRICTEMENT isolées pour l'entreprise connectée.
  */
 export async function getDepotPhotos(filters?: {
     devis_reference?: string
     category?: string
     search?: string
+    companyId?: string | null
+    supabase?: any
 }): Promise<DepotPhoto[]> {
+    const { supabase, companyId } = await resolveTenantContext(
+        filters?.companyId,
+        filters?.supabase
+    )
+    if (!companyId) return []
+
     let dbPhotos: DepotPhoto[] = []
 
     try {
-        const supabase = getAppSupabaseClient()
         let query = supabase
             .from('depot_photos')
             .select('*')
+            .eq('company_id', companyId)
             .order('created_at', { ascending: false })
             .limit(100)
 
@@ -125,17 +209,17 @@ export async function getDepotPhotos(filters?: {
             dbPhotos = data as DepotPhoto[]
         }
     } catch {
-        // Fallback local
+        // Fallback local filtré par companyId ci-dessous
     }
 
-    const localPhotos = getStoredDepotPhotos()
+    const localPhotos = getStoredDepotPhotos(companyId)
 
-    // Fusion sans doublon par id
-    const seenIds = new Set(dbPhotos.map(p => p.id))
+    // Fusion sans doublon par id (uniquement pour CETTE entreprise)
+    const seenIds = new Set(dbPhotos.map((p) => p.id))
     const merged = [...dbPhotos]
 
     for (const p of localPhotos) {
-        if (!seenIds.has(p.id)) {
+        if (!seenIds.has(p.id) && p.company_id === companyId) {
             merged.push(p)
         }
     }
@@ -145,51 +229,61 @@ export async function getDepotPhotos(filters?: {
 
     if (filters?.devis_reference && filters.devis_reference.trim()) {
         const refQuery = filters.devis_reference.trim().toLowerCase()
-        filtered = filtered.filter(p => 
+        filtered = filtered.filter((p) =>
             p.devis_reference?.toLowerCase().includes(refQuery)
         )
     }
 
     if (filters?.category && filters.category !== 'all') {
-        filtered = filtered.filter(p => p.category === filters.category)
+        filtered = filtered.filter((p) => p.category === filters.category)
     }
 
     if (filters?.search && filters.search.trim()) {
         const q = filters.search.trim().toLowerCase()
-        filtered = filtered.filter(p => 
-            p.title?.toLowerCase().includes(q) ||
-            p.notes?.toLowerCase().includes(q) ||
-            p.chantier_name?.toLowerCase().includes(q) ||
-            p.client_name?.toLowerCase().includes(q) ||
-            p.devis_reference?.toLowerCase().includes(q)
+        filtered = filtered.filter(
+            (p) =>
+                p.title?.toLowerCase().includes(q) ||
+                p.notes?.toLowerCase().includes(q) ||
+                p.chantier_name?.toLowerCase().includes(q) ||
+                p.client_name?.toLowerCase().includes(q) ||
+                p.devis_reference?.toLowerCase().includes(q)
         )
     }
 
-    filtered.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    filtered.sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    )
 
     return filtered
 }
 
 /**
- * Récupère les métriques globales du Dépôt
+ * Récupère les métriques du Dépôt pour l'entreprise connectée
  */
-export async function getDepotStats(): Promise<DepotStats> {
-    const photos = await getDepotPhotos()
-    const linked = photos.filter(p => Boolean(p.devis_reference?.trim()))
-    const uniqueRefs = new Set(linked.map(p => p.devis_reference?.trim()))
+export async function getDepotStats(
+    companyId?: string | null,
+    supabase?: any
+): Promise<DepotStats> {
+    const photos = await getDepotPhotos({ companyId, supabase })
+    const linked = photos.filter((p) => Boolean(p.devis_reference?.trim()))
+    const uniqueRefs = new Set(linked.map((p) => p.devis_reference?.trim()))
 
     return {
         totalPhotos: photos.length,
         linkedToDevisCount: linked.length,
         uniqueDevisCount: uniqueRefs.size,
-        lastUploadedAt: photos[0]?.created_at || null
+        lastUploadedAt: photos[0]?.created_at || null,
     }
 }
 
 /**
- * Recherche les informations d'un devis par sa référence
+ * Recherche les informations d'un devis par sa référence (dans la même entreprise)
  */
-export async function lookupDevisInfo(reference: string): Promise<{
+export async function lookupDevisInfo(
+    reference: string,
+    explicitCompanyId?: string | null,
+    supabaseOverride?: any
+): Promise<{
     devisId: string | null
     reference: string
     chantierName: string
@@ -203,33 +297,40 @@ export async function lookupDevisInfo(reference: string): Promise<{
             reference: '',
             chantierName: 'Chantier',
             clientName: 'Client',
-            chantierId: null
+            chantierId: null,
         }
     }
 
-    // 1. Chercher dans les devis mobiles récents
-    const mobileDevis = getMobileDevis()
-    const foundMobile = mobileDevis.find(d => 
-        d.reference.toLowerCase() === cleanRef.toLowerCase() ||
-        d.id.toLowerCase() === cleanRef.toLowerCase()
+    const { supabase, companyId } = await resolveTenantContext(
+        explicitCompanyId,
+        supabaseOverride
+    )
+
+    // 1. Chercher dans les devis mobiles récents de cette entreprise
+    const mobileDevis = getMobileDevis(companyId)
+    const foundMobile = mobileDevis.find(
+        (d) =>
+            d.reference.toLowerCase() === cleanRef.toLowerCase() ||
+            d.id.toLowerCase() === cleanRef.toLowerCase()
     )
 
     if (foundMobile) {
         return {
             devisId: foundMobile.id,
             reference: foundMobile.reference,
-            chantierName: foundMobile.chantiers?.name || foundMobile.name.replace(/^Devis\s+/, ''),
+            chantierName:
+                foundMobile.chantiers?.name || foundMobile.name.replace(/^Devis\s+/, ''),
             clientName: foundMobile.chantiers?.clients?.name || 'Client',
-            chantierId: foundMobile.chantier_id || null
+            chantierId: foundMobile.chantier_id || null,
         }
     }
 
-    // 2. Chercher dans Supabase
+    // 2. Chercher dans Supabase pour cette entreprise
     try {
-        const supabase = getAppSupabaseClient()
-        const { data: dbDevis } = await supabase
+        let query = supabase
             .from('devis')
-            .select(`
+            .select(
+                `
                 id,
                 reference,
                 name,
@@ -239,10 +340,16 @@ export async function lookupDevisInfo(reference: string): Promise<{
                     name,
                     clients ( id, name )
                 )
-            `)
+            `
+            )
             .or(`reference.ilike.%${cleanRef}%,id.eq.${cleanRef}`)
             .limit(1)
-            .maybeSingle()
+
+        if (companyId) {
+            query = query.eq('company_id', companyId)
+        }
+
+        const { data: dbDevis } = await query.maybeSingle()
 
         if (dbDevis) {
             return {
@@ -250,7 +357,7 @@ export async function lookupDevisInfo(reference: string): Promise<{
                 reference: dbDevis.reference || cleanRef,
                 chantierName: (dbDevis.chantiers as any)?.name || dbDevis.name,
                 clientName: (dbDevis.chantiers as any)?.clients?.name || 'Client',
-                chantierId: dbDevis.chantier_id || null
+                chantierId: dbDevis.chantier_id || null,
             }
         }
     } catch {
@@ -262,12 +369,12 @@ export async function lookupDevisInfo(reference: string): Promise<{
         reference: cleanRef.toUpperCase(),
         chantierName: 'Chantier ' + cleanRef.toUpperCase(),
         clientName: 'Client',
-        chantierId: null
+        chantierId: null,
     }
 }
 
 /**
- * Ajoute une photo dans le Dépôt depuis le smartphone ou l'ordinateur
+ * Ajoute une photo dans le Dépôt rattachée au vrai company_id de l'entreprise active
  */
 export async function addDepotPhoto(params: {
     imageUrl: string
@@ -279,6 +386,9 @@ export async function addDepotPhoto(params: {
     deviceInfo?: string
     clientName?: string
     chantierName?: string
+    companyId?: string | null
+    userId?: string | null
+    supabase?: any
 }): Promise<{
     success: boolean
     photo: DepotPhoto
@@ -286,10 +396,17 @@ export async function addDepotPhoto(params: {
 }> {
     ensureDataDir()
 
+    const { supabase, companyId, userId } = await resolveTenantContext(
+        params.companyId,
+        params.supabase,
+        params.userId
+    )
+    const resolvedCompanyId = companyId || DEFAULT_COMPANY_ID
+
     const now = new Date().toISOString()
     const photoId = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 
-    // Auto-résolution du devis
+    // Auto-résolution du devis (scopé à l'entreprise)
     let devisId: string | null = null
     let resolvedRef = params.devisReference?.trim().toUpperCase() || null
     let chantierName = params.chantierName?.trim() || 'Chantier'
@@ -297,7 +414,7 @@ export async function addDepotPhoto(params: {
     let chantierId: string | null = null
 
     if (resolvedRef) {
-        const info = await lookupDevisInfo(resolvedRef)
+        const info = await lookupDevisInfo(resolvedRef, resolvedCompanyId, supabase)
         devisId = info.devisId
         resolvedRef = info.reference || resolvedRef
         if (info.chantierName && info.chantierName !== 'Chantier') chantierName = info.chantierName
@@ -313,7 +430,9 @@ export async function addDepotPhoto(params: {
 
     const newPhoto: DepotPhoto = {
         id: photoId,
-        title: params.title?.trim() || (resolvedRef ? `Photo Devis ${resolvedRef}` : 'Photo de chantier'),
+        title:
+            params.title?.trim() ||
+            (resolvedRef ? `Photo Devis ${resolvedRef}` : 'Photo de chantier'),
         devis_id: devisId,
         devis_reference: resolvedRef,
         chantier_id: chantierId,
@@ -323,32 +442,38 @@ export async function addDepotPhoto(params: {
         image_url: finalImageUrl,
         thumbnail_url: finalImageUrl,
         notes: params.notes?.trim() || '',
-        device_info: params.deviceInfo || 'Samsung S25+ (KOTA Mobile)',
+        device_info: params.deviceInfo || 'KOTA Web / Mobile',
         created_at: now,
         updated_at: now,
-        company_id: '00000000-0000-0000-0000-000000000001'
+        company_id: resolvedCompanyId,
     }
 
-    // 1. Sauvegarde locale immédiate
-    const currentList = getStoredDepotPhotos()
-    currentList.unshift(newPhoto)
-    saveStoredDepotPhotos(currentList)
+    // 1. Sauvegarde locale taguée avec le vrai company_id
+    const allLocal = getStoredDepotPhotos()
+    allLocal.unshift(newPhoto)
+    saveStoredDepotPhotos(allLocal)
 
-    // Notification temps réel immédiate aux clients web connectés (sans aucun polling !)
-    getDepotStats().then(stats => {
-        notifyDepotChange(newPhoto, stats, 'NEW_PHOTO')
-    }).catch(() => {})
+    // Notification temps réel scopée à cette entreprise uniquement
+    getDepotStats(resolvedCompanyId, supabase)
+        .then((stats) => {
+            notifyDepotChange(newPhoto, stats, 'NEW_PHOTO')
+        })
+        .catch(() => {})
 
-    // 2. Synchronisation Supabase
+    // 2. Synchronisation Supabase avec le vrai company_id
     try {
-        const supabase = getAppSupabaseClient()
-        const session = getCachedServerSession()
-
-        const isValidUuid = (val: any) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val)
+        const isValidUuid = (val: any) =>
+            typeof val === 'string' &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val)
         const safeDevisId = isValidUuid(newPhoto.devis_id) ? newPhoto.devis_id : null
         const safeChantierId = isValidUuid(newPhoto.chantier_id) ? newPhoto.chantier_id : null
+        const safeCompanyId = isValidUuid(resolvedCompanyId) ? resolvedCompanyId : null
 
-        const cloudImageUrl = (params.imageUrl && params.imageUrl.startsWith('data:')) ? params.imageUrl : newPhoto.image_url
+        const cloudImageUrl =
+            params.imageUrl && params.imageUrl.startsWith('data:')
+                ? params.imageUrl
+                : newPhoto.image_url
+
         const { error: sbInsertError } = await supabase.from('depot_photos').insert({
             title: newPhoto.title,
             devis_id: safeDevisId,
@@ -361,8 +486,8 @@ export async function addDepotPhoto(params: {
             thumbnail_url: cloudImageUrl,
             notes: newPhoto.notes,
             device_info: newPhoto.device_info,
-            company_id: '00000000-0000-0000-0000-000000000001',
-            created_by: session?.userId || null
+            company_id: safeCompanyId,
+            created_by: userId,
         })
         if (sbInsertError) {
             console.error('Erreur insertion Supabase depot_photos:', sbInsertError)
@@ -371,22 +496,23 @@ export async function addDepotPhoto(params: {
         console.warn('Sync Supabase depot_photos différée:', sbErr)
     }
 
-    // 3. Notification dans Annonces Web
+    // 3. Notification dans Annonces Web (taguée company_id)
     if (resolvedRef) {
         try {
             const notifId = `notif-depot-${Date.now()}`
             const notif = {
                 id: notifId,
+                company_id: resolvedCompanyId,
                 type: 'new_depot_photo',
                 title: `Nouvelle photo au Dépôt (${resolvedRef})`,
-                message: `Une photo de chantier a été envoyée depuis le smartphone et rattachée au devis ${resolvedRef} (${chantierName}).`,
+                message: `Une photo de chantier a été ajoutée et rattachée au devis ${resolvedRef} (${chantierName}).`,
                 status: 'unread',
                 created_at: now,
                 data: {
                     devis_reference: resolvedRef,
                     photo_id: photoId,
-                    url: `/dashboard/depot?devis=${encodeURIComponent(resolvedRef)}`
-                }
+                    url: `/dashboard/depot?devis=${encodeURIComponent(resolvedRef)}`,
+                },
             }
 
             if (fs.existsSync(NOTIFS_FILE)) {
@@ -408,12 +534,12 @@ export async function addDepotPhoto(params: {
 
     return {
         success: true,
-        photo: newPhoto
+        photo: newPhoto,
     }
 }
 
 /**
- * Mise à jour d'une photo du Dépôt (ex: changer le devis rattaché ou les notes)
+ * Mise à jour d'une photo du Dépôt (scopée à l'entreprise active)
  */
 export async function updateDepotPhoto(
     id: string,
@@ -422,23 +548,45 @@ export async function updateDepotPhoto(
         title?: string
         notes?: string
         category?: DepotPhotoCategory
-    }
+    },
+    explicitCompanyId?: string | null,
+    supabaseOverride?: any
 ): Promise<{ success: boolean; photo?: DepotPhoto }> {
-    const list = getStoredDepotPhotos()
-    const index = list.findIndex(p => p.id === id)
+    const { supabase, companyId } = await resolveTenantContext(
+        explicitCompanyId,
+        supabaseOverride
+    )
+    const allLocal = getStoredDepotPhotos()
+    const index = allLocal.findIndex(
+        (p) => p.id === id && (!companyId || p.company_id === companyId)
+    )
 
-    if (index === -1) {
+    let target: DepotPhoto | null = index !== -1 ? allLocal[index] : null
+
+    // Si la photo provient uniquement de Supabase, la charger depuis Supabase
+    if (!target) {
+        try {
+            let q = supabase.from('depot_photos').select('*').eq('id', id)
+            if (companyId) q = q.eq('company_id', companyId)
+            const { data } = await q.maybeSingle()
+            if (data) target = data as DepotPhoto
+        } catch {
+            // ignore
+        }
+    }
+
+    if (!target) {
         return { success: false }
     }
 
-    let devisId = list[index].devis_id
-    let devisRef = list[index].devis_reference
-    let chantierName = list[index].chantier_name
-    let clientName = list[index].client_name
+    let devisId = target.devis_id
+    let devisRef = target.devis_reference
+    let chantierName = target.chantier_name
+    let clientName = target.client_name
 
     if (updates.devisReference !== undefined) {
         if (updates.devisReference && updates.devisReference.trim()) {
-            const info = await lookupDevisInfo(updates.devisReference)
+            const info = await lookupDevisInfo(updates.devisReference, companyId)
             devisId = info.devisId
             devisRef = info.reference
             if (info.chantierName && info.chantierName !== 'Chantier') chantierName = info.chantierName
@@ -450,28 +598,30 @@ export async function updateDepotPhoto(
     }
 
     const updatedPhoto: DepotPhoto = {
-        ...list[index],
-        title: updates.title !== undefined ? updates.title : list[index].title,
-        notes: updates.notes !== undefined ? updates.notes : list[index].notes,
-        category: updates.category || list[index].category,
+        ...target,
+        title: updates.title !== undefined ? updates.title : target.title,
+        notes: updates.notes !== undefined ? updates.notes : target.notes,
+        category: updates.category || target.category,
         devis_id: devisId,
         devis_reference: devisRef,
         chantier_name: chantierName,
         client_name: clientName,
-        updated_at: new Date().toISOString()
+        updated_at: new Date().toISOString(),
     }
 
-    list[index] = updatedPhoto
-    saveStoredDepotPhotos(list)
+    if (index !== -1) {
+        allLocal[index] = updatedPhoto
+        saveStoredDepotPhotos(allLocal)
+    }
 
-    // Notification temps réel
-    getDepotStats().then(stats => {
-        notifyDepotChange(updatedPhoto, stats, 'UPDATE_PHOTO')
-    }).catch(() => {})
+    getDepotStats(companyId || updatedPhoto.company_id)
+        .then((stats) => {
+            notifyDepotChange(updatedPhoto, stats, 'UPDATE_PHOTO')
+        })
+        .catch(() => {})
 
     try {
-        const supabase = getAppSupabaseClient()
-        await supabase
+        let q = supabase
             .from('depot_photos')
             .update({
                 title: updatedPhoto.title,
@@ -481,9 +631,11 @@ export async function updateDepotPhoto(
                 devis_reference: updatedPhoto.devis_reference,
                 chantier_name: updatedPhoto.chantier_name,
                 client_name: updatedPhoto.client_name,
-                updated_at: updatedPhoto.updated_at
+                updated_at: updatedPhoto.updated_at,
             })
             .eq('id', id)
+        if (companyId) q = q.eq('company_id', companyId)
+        await q
     } catch {
         // Ignore
     }
@@ -498,21 +650,34 @@ export async function updateDepotPhoto(
 }
 
 /**
- * Suppression d'une photo du Dépôt
+ * Suppression d'une photo du Dépôt (scopée à l'entreprise active)
  */
-export async function deleteDepotPhoto(id: string): Promise<boolean> {
-    const list = getStoredDepotPhotos()
-    const updated = list.filter(p => p.id !== id)
+export async function deleteDepotPhoto(
+    id: string,
+    explicitCompanyId?: string | null,
+    supabaseOverride?: any
+): Promise<boolean> {
+    const { supabase, companyId } = await resolveTenantContext(
+        explicitCompanyId,
+        supabaseOverride
+    )
+
+    const allLocal = getStoredDepotPhotos()
+    const updated = allLocal.filter(
+        (p) => !(p.id === id && (!companyId || p.company_id === companyId))
+    )
     saveStoredDepotPhotos(updated)
 
-    // Notification temps réel suppression
-    getDepotStats().then(stats => {
-        notifyDepotDelete(id, stats)
-    }).catch(() => {})
+    getDepotStats(companyId)
+        .then((stats) => {
+            notifyDepotDelete(id, stats, companyId)
+        })
+        .catch(() => {})
 
     try {
-        const supabase = getAppSupabaseClient()
-        await supabase.from('depot_photos').delete().eq('id', id)
+        let q = supabase.from('depot_photos').delete().eq('id', id)
+        if (companyId) q = q.eq('company_id', companyId)
+        await q
     } catch {
         // Ignore
     }
