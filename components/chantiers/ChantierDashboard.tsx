@@ -1,16 +1,21 @@
 'use client'
 
-import React from 'react'
+import React, { useState } from 'react'
 import Link from 'next/link'
 import {
     MapPin, Calendar, Phone, Mail, FileText, Plus,
     ArrowLeft, Briefcase, TrendingUp,
-    ArrowUpRight, ShieldCheck, Receipt
+    ArrowUpRight, ShieldCheck, Receipt,
+    LayoutGrid, Wallet, ClipboardCheck
 } from 'lucide-react'
 import StatusBadge from '@/components/ui/StatusBadge'
 import ChantierStatusSelect from '@/components/chantiers/ChantierStatusSelect'
 import ArticleStockListener from '@/components/chantiers/ArticleStockListener'
 import PillButton from '@/components/ui/PillButton'
+import ChantierProfitabilityPanel from '@/components/chantiers/ChantierProfitabilityPanel'
+import ChantierPvReceptionPanel from '@/components/chantiers/ChantierPvReceptionPanel'
+import type { ChantierExpense } from '@/lib/chantierExpensesTypes'
+import type { PvReception } from '@/lib/pvReceptionTypes'
 
 interface ChantierDashboardProps {
     chantier: any
@@ -18,6 +23,10 @@ interface ChantierDashboardProps {
     facturesList: any[]
     linkedDevisIds: Set<string>
     createEmptyDevisAction: (chantierId: string) => Promise<any>
+    initialExpenses?: ChantierExpense[]
+    initialPvs?: PvReception[]
+    companySettings?: any
+    canViewMargins?: boolean
 }
 
 export default function ChantierDashboard({
@@ -25,8 +34,13 @@ export default function ChantierDashboard({
     devisList,
     facturesList,
     linkedDevisIds,
-    createEmptyDevisAction
+    createEmptyDevisAction,
+    initialExpenses = [],
+    initialPvs = [],
+    companySettings = null,
+    canViewMargins = true,
 }: ChantierDashboardProps) {
+    const [activeTab, setActiveTab] = useState<'overview' | 'profitability' | 'pv'>('overview')
 
     // Calculations for KPIs
     const totalDevis = devisList.reduce((acc, curr) => acc + (Number(curr.total_ttc) || (Number(curr.total_ht) * 1.2) || 0), 0)
@@ -37,6 +51,9 @@ export default function ChantierDashboard({
     const conversionRate = devisList.length > 0
         ? Math.min(100, Math.round((facturesList.length / devisList.length) * 100))
         : 0
+
+    const hasSignedPv = initialPvs.some((p) => p.status === 'signed')
+    const hasPendingPv = initialPvs.some((p) => p.status === 'pending')
 
     const clientInitials = chantier.clients?.name
         ? chantier.clients.name.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()
@@ -197,10 +214,100 @@ export default function ChantierDashboard({
                     </div>
                 </div>
             </div>
+
+            {/* --- 2bis. ONGLETS MÉTIER CHANTIER (Vue générale / Rentabilité réelle / PV de Réception) --- */}
+            <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-white dark:bg-[#131B2A] border border-slate-200/80 dark:border-slate-800 w-fit shadow-xs">
+                <button
+                    type="button"
+                    onClick={() => setActiveTab('overview')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        activeTab === 'overview'
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                >
+                    <LayoutGrid size={13} />
+                    Vue générale
+                </button>
+
+                {canViewMargins && (
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('profitability')}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                            activeTab === 'profitability'
+                                ? 'bg-indigo-600 text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                    >
+                        <Wallet size={13} />
+                        Rentabilité réelle
+                        {initialExpenses.length > 0 && (
+                            <span
+                                className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] ${
+                                    activeTab === 'profitability'
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300'
+                                }`}
+                            >
+                                {initialExpenses.length}
+                            </span>
+                        )}
+                    </button>
+                )}
+
+                <button
+                    type="button"
+                    onClick={() => setActiveTab('pv')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        activeTab === 'pv'
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                >
+                    <ClipboardCheck size={13} />
+                    PV de Réception
+                    {hasSignedPv ? (
+                        <span
+                            className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] ${
+                                activeTab === 'pv'
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                        >
+                            Signé
+                        </span>
+                    ) : hasPendingPv ? (
+                        <span
+                            className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] ${
+                                activeTab === 'pv'
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                            }`}
+                        >
+                            En attente
+                        </span>
+                    ) : null}
+                </button>
+            </div>
             </div>
 
-            {/* --- 3. PANORAMIC 3-COLUMN BENTO (Scrollable) --- */}
+            {/* --- 3. CONTENU PRINCIPAL (Scrollable) --- */}
             <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-6">
+                {activeTab === 'profitability' && canViewMargins ? (
+                    <ChantierProfitabilityPanel
+                        chantierId={chantier.id}
+                        initialExpenses={initialExpenses}
+                        devisList={devisList}
+                        facturesList={facturesList}
+                    />
+                ) : activeTab === 'pv' ? (
+                    <ChantierPvReceptionPanel
+                        chantier={chantier}
+                        initialPvs={initialPvs}
+                        companySettings={companySettings}
+                    />
+                ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
 
                 {/* COLUMN 1: CLIENT & CHANTIER SPECIFICATIONS */}
@@ -216,7 +323,7 @@ export default function ChantierDashboard({
                                     {chantier.clients?.name || 'Client Inconnu'}
                                 </h3>
                                 <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">
-                                    Maître d'ouvrage
+                                    Maître d&apos;ouvrage
                                 </p>
                             </div>
                         </div>
@@ -440,6 +547,7 @@ export default function ChantierDashboard({
                 </div>
 
             </div>
+                )}
             </div>
         </div>
     )

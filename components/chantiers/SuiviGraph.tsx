@@ -43,6 +43,7 @@ import {
     confirmMaterialOrder,
     resetNodeExecution,
 } from '@/app/actions/workflowEngine'
+import { createAutomationTestDevisAction } from '@/app/actions/devis'
 import { useRealtimeGraph } from '@/hooks/useRealtimeGraph'
 import WorkflowNodeCard, { type FlowNodeData } from './WorkflowNodeCard'
 import WorkflowEdgeComponent, { type WorkflowEdgeData } from './WorkflowEdge'
@@ -306,6 +307,18 @@ function SuiviGraphCanvas({ chantierId, user }: { chantierId: string; user: any 
         },
         [chantierId, fetchAllData, showToast]
     )
+
+    // Generate 4 test quotes on this chantier for automation testing
+    const handleGenerateTestDevis = useCallback(async (): Promise<string | null> => {
+        const res = await createAutomationTestDevisAction(chantierId)
+        if (res.success && res.devis && res.devis.length > 0) {
+            await fetchAllData(false)
+            showToast('success', `${res.devis.length} devis de test créés pour ce chantier !`)
+            return res.devis[0].id
+        }
+        showToast('error', res.error || 'Erreur lors de la création des devis de test.')
+        return null
+    }, [chantierId, fetchAllData, showToast])
     runEngineSyncRef.current = runEngineSync
 
     // Create Node
@@ -803,7 +816,10 @@ function SuiviGraphCanvas({ chantierId, user }: { chantierId: string; user: any 
     // Sync DB / Realtime state into React Flow nodes while preserving internal measured/dragging/selected state
     const handleConfigureNode = useCallback((n: WorkflowNode) => {
         setDataModalNode(n)
-    }, [])
+        if (n.action_type === 'quote' || n.action_type === 'invoice') {
+            fetchAllData(false)
+        }
+    }, [fetchAllData])
 
     useEffect(() => {
         const playNode = dbNodes.find((n) => n.action_type === 'play')
@@ -1355,6 +1371,7 @@ function SuiviGraphCanvas({ chantierId, user }: { chantierId: string; user: any 
                 facturesList={facturesList}
                 onSave={handleSaveNodeData}
                 onResetExecution={handleResetNodeExecution}
+                onGenerateTestDevis={handleGenerateTestDevis}
             />
 
             <LogsModal

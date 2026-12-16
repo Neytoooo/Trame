@@ -16,6 +16,8 @@ import {
     Webhook,
     FastForward,
     Sparkles,
+    Loader2,
+    PlusCircle,
 } from 'lucide-react'
 import { ActionIcon } from './ActionIcon'
 import {
@@ -27,6 +29,29 @@ import {
 } from '@/lib/workflow/types'
 import { EMAIL_VARIABLES } from '@/lib/workflow/templateVars'
 
+function formatDocStatus(status?: string | null): string {
+    switch (status) {
+        case 'brouillon':
+            return 'Brouillon'
+        case 'en_attente':
+            return 'En attente'
+        case 'en_attente_approbation':
+            return "En attente d'approbation"
+        case 'signe':
+            return 'Signé'
+        case 'valide':
+        case 'approuve':
+            return 'Validé'
+        case 'refuse':
+            return 'Refusé'
+        case 'payee':
+        case 'paye':
+            return 'Payée'
+        default:
+            return status || 'Inconnu'
+    }
+}
+
 type NodeDataModalProps = {
     isOpen: boolean
     onClose: () => void
@@ -35,6 +60,7 @@ type NodeDataModalProps = {
     facturesList?: any[]
     onSave: (nodeId: string, data: WorkflowNodeData) => void
     onResetExecution?: (nodeId: string) => void
+    onGenerateTestDevis?: () => Promise<string | null>
 }
 
 export default function NodeDataModal({
@@ -45,8 +71,10 @@ export default function NodeDataModal({
     facturesList = [],
     onSave,
     onResetExecution,
+    onGenerateTestDevis,
 }: NodeDataModalProps) {
     const [formData, setFormData] = useState<WorkflowNodeData>({})
+    const [generatingTestDevis, setGeneratingTestDevis] = useState(false)
 
     useEffect(() => {
         if (node) {
@@ -67,6 +95,19 @@ export default function NodeDataModal({
         onClose()
     }
 
+    const handleGenerateTestDevis = async () => {
+        if (!onGenerateTestDevis || generatingTestDevis) return
+        setGeneratingTestDevis(true)
+        try {
+            const firstCreatedId = await onGenerateTestDevis()
+            if (firstCreatedId) {
+                setFormData((prev) => ({ ...prev, devis_id: firstCreatedId }))
+            }
+        } finally {
+            setGeneratingTestDevis(false)
+        }
+    }
+
     const insertVariable = (field: 'custom_subject' | 'custom_body' | 'webhook_message', token: string) => {
         setFormData((prev) => ({
             ...prev,
@@ -76,6 +117,9 @@ export default function NodeDataModal({
 
     const inputClass =
         'w-full bg-gray-50 dark:bg-white/5 border border-gray-300 dark:border-white/10 rounded-xl px-3 py-2 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 transition-colors'
+    const selectClass =
+        'w-full bg-gray-50 dark:bg-[#1a1f2e] border border-gray-300 dark:border-white/15 rounded-xl px-3 py-2 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 transition-colors cursor-pointer'
+    const optionClass = 'bg-white dark:bg-[#141720] text-gray-900 dark:text-white'
     const labelClass = 'block text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1.5'
 
     const renderFields = () => {
@@ -86,19 +130,25 @@ export default function NodeDataModal({
                 return (
                     <div className="space-y-4">
                         <div>
-                            <label className={labelClass}>Devis lié à cette étape</label>
+                            <div className="flex items-center justify-between mb-1.5">
+                                <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                                    Devis lié à cette étape ({devisList.length})
+                                </label>
+                            </div>
                             <select
                                 value={formData.devis_id || ''}
                                 onChange={(e) =>
                                     setFormData({ ...formData, devis_id: e.target.value || null })
                                 }
-                                className={inputClass}
+                                className={selectClass}
                             >
-                                <option value="">— Automatique (n&apos;importe quel devis validé du chantier) —</option>
+                                <option value="" className={optionClass}>
+                                    — Automatique (n&apos;importe quel devis validé du chantier) —
+                                </option>
                                 {devisList.map((d) => (
-                                    <option key={d.id} value={d.id}>
+                                    <option key={d.id} value={d.id} className={optionClass}>
                                         {d.reference || 'Sans réf.'} {d.name ? `— ${d.name}` : ''} (
-                                        {Number(d.total_ttc || 0).toFixed(2)} € · {d.status})
+                                        {Number(d.total_ttc || 0).toFixed(2)} € TTC · {formatDocStatus(d.status)})
                                     </option>
                                 ))}
                             </select>
@@ -112,6 +162,41 @@ export default function NodeDataModal({
                                 </Link>
                             )}
                         </div>
+
+                        {onGenerateTestDevis && (
+                            <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20 space-y-2.5">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div>
+                                        <p className="text-xs font-semibold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
+                                            <Sparkles size={13} className="text-blue-500" />
+                                            Devis de test pour l&apos;automatisation
+                                        </p>
+                                        <p className="text-[11px] text-blue-700/80 dark:text-blue-300/80 mt-0.5 leading-relaxed">
+                                            Crée 4 devis prêts à tester sur ce chantier : Petit (&lt; 5 000 €), Gros (&gt; 5 000 €), Déjà signé et Brouillon.
+                                        </p>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleGenerateTestDevis}
+                                    disabled={generatingTestDevis}
+                                    className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white transition-colors shadow-sm"
+                                >
+                                    {generatingTestDevis ? (
+                                        <>
+                                            <Loader2 size={14} className="animate-spin" />
+                                            Création des devis de test...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <PlusCircle size={14} />
+                                            Générer 4 devis de test sur ce chantier
+                                        </>
+                                    )}
+                                </button>
+                            </div>
+                        )}
+
                         <div>
                             <label className={labelClass}>Notes internes</label>
                             <textarea
@@ -134,13 +219,15 @@ export default function NodeDataModal({
                                 onChange={(e) =>
                                     setFormData({ ...formData, facture_id: e.target.value || null })
                                 }
-                                className={inputClass}
+                                className={selectClass}
                             >
-                                <option value="">— Automatique (n&apos;importe quelle facture payée du chantier) —</option>
+                                <option value="" className={optionClass}>
+                                    — Automatique (n&apos;importe quelle facture payée du chantier) —
+                                </option>
                                 {facturesList.map((f) => (
-                                    <option key={f.id} value={f.id}>
+                                    <option key={f.id} value={f.id} className={optionClass}>
                                         {f.reference || 'Sans réf.'} ({f.type || 'standard'}) —{' '}
-                                        {Number(f.total_ttc || 0).toFixed(2)} € · {f.status}
+                                        {Number(f.total_ttc || 0).toFixed(2)} € · {formatDocStatus(f.status)}
                                     </option>
                                 ))}
                             </select>
@@ -193,12 +280,12 @@ export default function NodeDataModal({
                                         condition_field: e.target.value as ConditionField,
                                     })
                                 }
-                                className={inputClass}
+                                className={selectClass}
                             >
-                                <option value="devis_total_ttc">Montant du Devis TTC (€)</option>
-                                <option value="devis_total_ht">Montant du Devis HT (€)</option>
-                                <option value="stock_ok">Stock matériaux suffisant (Oui/Non)</option>
-                                <option value="facture_payee">Facture encaissée (Oui/Non)</option>
+                                <option value="devis_total_ttc" className={optionClass}>Montant du Devis TTC (€)</option>
+                                <option value="devis_total_ht" className={optionClass}>Montant du Devis HT (€)</option>
+                                <option value="stock_ok" className={optionClass}>Stock matériaux suffisant (Oui/Non)</option>
+                                <option value="facture_payee" className={optionClass}>Facture encaissée (Oui/Non)</option>
                             </select>
                         </div>
 
@@ -214,14 +301,14 @@ export default function NodeDataModal({
                                                 condition_operator: e.target.value as ConditionOperator,
                                             })
                                         }
-                                        className={inputClass}
+                                        className={selectClass}
                                     >
-                                        <option value=">">Supérieur à (&gt;)</option>
-                                        <option value=">=">Supérieur ou égal (≥)</option>
-                                        <option value="<">Inférieur à (&lt;)</option>
-                                        <option value="<=">Inférieur ou égal (≤)</option>
-                                        <option value="==">Égal à (=)</option>
-                                        <option value="!=">Différent de (≠)</option>
+                                        <option value=">" className={optionClass}>Supérieur à (&gt;)</option>
+                                        <option value=">=" className={optionClass}>Supérieur ou égal (≥)</option>
+                                        <option value="<" className={optionClass}>Inférieur à (&lt;)</option>
+                                        <option value="<=" className={optionClass}>Inférieur ou égal (≤)</option>
+                                        <option value="==" className={optionClass}>Égal à (=)</option>
+                                        <option value="!=" className={optionClass}>Différent de (≠)</option>
                                     </select>
                                 </div>
                                 <div>
@@ -255,10 +342,10 @@ export default function NodeDataModal({
                                             condition_value: true,
                                         })
                                     }
-                                    className={inputClass}
+                                    className={selectClass}
                                 >
-                                    <option value="==">Est VRAI (Oui)</option>
-                                    <option value="!=">Est FAUX (Non)</option>
+                                    <option value="==" className={optionClass}>Est VRAI (Oui)</option>
+                                    <option value="!=" className={optionClass}>Est FAUX (Non)</option>
                                 </select>
                             </div>
                         )}
