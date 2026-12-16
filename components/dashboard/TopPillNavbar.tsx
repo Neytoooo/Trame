@@ -22,11 +22,14 @@ import {
     LogOut,
     ShieldCheck,
     UserCheck,
-    Camera
+    Camera,
+    CreditCard
 } from 'lucide-react'
 import { createClient } from '@/utils/supabase/client'
 import { useRouter } from 'next/navigation'
 import ThemeToggle from '@/components/ui/ThemeToggle'
+import GlobalSearchPill from '@/components/dashboard/GlobalSearchPill'
+import { canAccessNavRoute, getRolePermissions } from '@/lib/permissions'
 
 interface TopPillNavbarProps {
     user: any
@@ -38,7 +41,6 @@ export default function TopPillNavbar({ user, userRole, displayName }: TopPillNa
     const pathname = usePathname()
     const router = useRouter()
     const [userMenuOpen, setUserMenuOpen] = useState(false)
-    const [searchQuery, setSearchQuery] = useState('')
     const [activePath, setActivePath] = useState(pathname)
 
     useEffect(() => {
@@ -61,6 +63,7 @@ export default function TopPillNavbar({ user, userRole, displayName }: TopPillNa
     const userInitial = (firstName[0] || user?.email?.[0] || 'U').toUpperCase()
 
     const isAdmin = userRole === 'admin'
+    const rolePerms = getRolePermissions(userRole)
 
     const roleLabels: Record<string, string> = {
         admin: 'Administrateur',
@@ -146,7 +149,7 @@ export default function TopPillNavbar({ user, userRole, displayName }: TopPillNa
             icon: <UserCheck size={14} />,
             active: isLinkActive('/dashboard/utilisateurs')
         }] : [])
-    ]
+    ].filter((item) => canAccessNavRoute(userRole, item.href))
 
     return (
         <header className="relative z-50 w-full px-4 md:px-8">
@@ -230,14 +233,26 @@ export default function TopPillNavbar({ user, userRole, displayName }: TopPillNa
                                     <Calendar size={14} />
                                     Mon planning hebdomadaire
                                 </Link>
-                                <Link
-                                    href="/dashboard/settings"
-                                    onClick={() => setUserMenuOpen(false)}
-                                    className="flex items-center gap-2 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-[#1A2438] rounded-xl transition-colors font-medium"
-                                >
-                                    <Settings size={14} />
-                                    Paramètres Entreprise
-                                </Link>
+                                {rolePerms.canManageSettings && (
+                                    <Link
+                                        href="/dashboard/abonnement"
+                                        onClick={() => setUserMenuOpen(false)}
+                                        className="flex items-center gap-2 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-[#1A2438] rounded-xl transition-colors font-medium"
+                                    >
+                                        <CreditCard size={14} />
+                                        Abonnement & Offres
+                                    </Link>
+                                )}
+                                {rolePerms.canManageSettings && (
+                                    <Link
+                                        href="/dashboard/settings"
+                                        onClick={() => setUserMenuOpen(false)}
+                                        className="flex items-center gap-2 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-[#1A2438] rounded-xl transition-colors font-medium"
+                                    >
+                                        <Settings size={14} />
+                                        Paramètres Entreprise
+                                    </Link>
+                                )}
                             </div>
                             <div className="pt-1 border-t border-slate-100 dark:border-slate-800/80">
                                 <button
@@ -294,19 +309,8 @@ export default function TopPillNavbar({ user, userRole, displayName }: TopPillNa
 
                 {/* --- 3. TOP RIGHT CONTROLS (Search, Theme, Notifications, Settings) --- */}
                 <div className="flex items-center gap-2 shrink-0">
-                    {/* Search Pill */}
-                    <div className="relative hidden md:block">
-                        <div className="flex items-center gap-2 bg-white dark:bg-[#131B2A] border border-slate-200/90 dark:border-slate-800 rounded-full px-3.5 py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-md text-xs text-slate-400 hover:border-slate-300 dark:hover:border-slate-700 transition-all">
-                            <Search size={14} className="text-slate-400 dark:text-slate-500" />
-                            <input
-                                type="text"
-                                placeholder="Recherche..."
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                className="bg-transparent border-none outline-none text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 w-24 lg:w-32 focus:w-40 transition-all font-medium"
-                            />
-                        </div>
-                    </div>
+                    {/* Global Instant Search Pill (Devis, Factures, Bibliothèque, Chantiers, Clients) */}
+                    <GlobalSearchPill />
 
                     {/* Dark / Light Mode Toggle Pill */}
                     <ThemeToggle />
@@ -321,14 +325,16 @@ export default function TopPillNavbar({ user, userRole, displayName }: TopPillNa
                         <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#131B2A]"></span>
                     </Link>
 
-                    {/* Settings Pill */}
-                    <Link
-                        href="/dashboard/settings"
-                        className="flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#131B2A] hover:bg-slate-50 dark:hover:bg-[#1A2438] border border-slate-200/90 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-md transition-all hover:border-slate-300 dark:hover:border-slate-700"
-                        title="Paramètres de l'entreprise"
-                    >
-                        <Settings size={14} />
-                    </Link>
+                    {/* Settings Pill (Admin uniquement) */}
+                    {rolePerms.canManageSettings && (
+                        <Link
+                            href="/dashboard/settings"
+                            className="flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#131B2A] hover:bg-slate-50 dark:hover:bg-[#1A2438] border border-slate-200/90 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-md transition-all hover:border-slate-300 dark:hover:border-slate-700"
+                            title="Paramètres de l'entreprise"
+                        >
+                            <Settings size={14} />
+                        </Link>
+                    )}
                 </div>
 
             </div>

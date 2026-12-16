@@ -1,8 +1,8 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { createClient } from '@/utils/supabase/client'
-import { Search, Package, Hammer, Truck, Layers, Box, Edit, Trash2 } from 'lucide-react'
+import { Package, Hammer, Truck, Layers, Box, Edit, Trash2, Tag, Ruler, Euro, RotateCcw } from 'lucide-react'
 import { usePersistentViewMode } from '@/hooks/usePersistentViewMode'
 import ViewToggle from '@/components/ui/ViewToggle'
 import TradeBadge from '@/components/ui/TradeBadge'
@@ -12,6 +12,14 @@ import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import { fetchArticlesAction, deleteArticleAction } from '@/app/actions/articles'
 import { useConfirm } from '@/components/ui/ConfirmProvider'
 import ArticleModal from '@/components/dashboard/ArticleModal'
+import FilterBar from '@/components/dashboard/FilterBar'
+import CustomSelect from '@/components/ui/CustomSelect'
+import {
+    ARTICLE_PRICE_RANGE_OPTIONS,
+    matchesArticlePriceRange,
+    matchesMultiWordQuery,
+    normalizeSearchText,
+} from '@/lib/searchUtils'
 
 interface ArticleListProps {
     initialArticles: any[]
@@ -29,11 +37,38 @@ const METIERS = [
     'PEINTURE',
 ]
 
+const CATEGORY_OPTIONS = [
+    { label: 'Toutes les catégories', value: 'all' },
+    { label: 'Ouvrage', value: 'ouvrage' },
+    { label: 'Fourniture', value: 'fourniture' },
+    { label: "Main d'œuvre", value: 'main_doeuvre' },
+    { label: 'Engin', value: 'engin' },
+]
+
+const SORT_OPTIONS = [
+    { label: 'Plus récents', value: 'recent' },
+    { label: 'Nom A → Z', value: 'name_asc' },
+    { label: 'Référence A → Z', value: 'ref_asc' },
+    { label: 'Prix HT croissant', value: 'price_asc' },
+    { label: 'Prix HT décroissant', value: 'price_desc' },
+]
+
+function articleMatchesMetier(article: any, metier: string): boolean {
+    if (metier === 'TOUS') return true
+    const needle = normalizeSearchText(metier)
+    const haystack = normalizeSearchText(`${article.supplier || ''} ${article.name || ''} ${article.reference || ''}`)
+    return haystack.includes(needle)
+}
+
 export default function ArticleList({ initialArticles }: ArticleListProps) {
     const router = useRouter()
     const confirm = useConfirm()
     const [viewMode, setViewMode] = usePersistentViewMode('view-mode-articles', 'list')
     const [selectedMetier, setSelectedMetier] = useState('TOUS')
+    const [categoryFilter, setCategoryFilter] = useState('all')
+    const [unitFilter, setUnitFilter] = useState('all')
+    const [priceFilter, setPriceFilter] = useState('all')
+    const [sortBy, setSortBy] = useState('recent')
     const [editingArticle, setEditingArticle] = useState<any | null>(null)
     const loadMoreRef = useRef<HTMLDivElement>(null)
 
@@ -48,8 +83,15 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
     } = useInfiniteScroll({
         fetchAction: fetchArticlesAction,
         initialData: initialArticles,
-        limit: 20,
+        limit: 50,
     })
+
+    // Support direct ?q= link from global search
+    useEffect(() => {
+        if (typeof window === 'undefined') return
+        const q = new URLSearchParams(window.location.search).get('q')
+        if (q) setSearchQuery(q)
+    }, [setSearchQuery])
 
     // Realtime subscription on articles
     useEffect(() => {
@@ -148,61 +190,201 @@ export default function ArticleList({ initialArticles }: ArticleListProps) {
         }
     }
 
-    const filteredArticles = articles.filter((a: any) => {
-        if (selectedMetier === 'TOUS') return true
-        const matchSupplier = a.supplier?.toUpperCase().includes(selectedMetier)
-        const matchName = a.name?.toUpperCase().includes(selectedMetier)
-        return matchSupplier || matchName
-    })
+    const unitOptions = useMemo(() => {
+        const units = new Set<string>()
+        articles.forEach((a: any) => {
+            if (a.unit && String(a.unit).trim()) {
+                units.add(String(a.unit).trim())
+            }
+        })
+        return Array.from(units)
+            .sort((a, b) => a.localeCompare(b, 'fr'))
+            .map((u) => ({ label: `Unité : ${u}`, value: u }))
+    }, [articles])
+
+    // Filter everything EXCEPT métier first so métier tabs display accurate counts
+    const baseFilteredArticles = useMemo(() => {
+        return articles.filter((a: any) => {
+            if (
+                searchQuery.trim() &&
+                !matchesMultiWordQuery(
+                    [a.name, a.reference, a.supplier, a.category, a.unit, a.price_ht],
+                    searchQuery
+                )
+            ) {
+                return false
+            }
+
+            if (categoryFilter !== 'all' && a.category !== categoryFilter) return false
+
+            if (unitFilter !== 'all' && (a.unit || '').trim() !== unitFilter) return false
+
+            if (!matchesArticlePriceRange(Number(a.price_ht || 0), priceFilter)) return false
+
+            return true
+        })
+    }, [articles, searchQuery, categoryFilter, unitFilter, priceFilter])
+
+    const metierCounts = useMemo(() => {
+        const counts: Record<string, number> = {}
+        METIERS.forEach((m) => {
+            counts[m] =
+                m === 'TOUS'
+                    ? baseFilteredArticles.length
+                    : baseFilteredArticles.filter((a: any) => articleMatchesMetier(a, m)).length
+        })
+        return counts
+    }, [baseFilteredArticles])
+
+    const filteredArticles = useMemo(() => {
+        const list =
+            selectedMetier === 'TOUS'
+                ? baseFilteredArticles
+                : baseFilteredArticles.filter((a: any) => articleMatchesMetier(a, selectedMetier))
+
+        if (sortBy === 'recent') return list
+
+        return [...list].sort((a: any, b: any) => {
+            switch (sortBy) {
+                case 'name_asc':
+                    return (a.name || '').localeCompare(b.name || '', 'fr')
+                case 'ref_asc':
+                    return (a.reference || 'zzz').localeCompare(b.reference || 'zzz', 'fr')
+                case 'price_asc':
+                    return (Number(a.price_ht) || 0) - (Number(b.price_ht) || 0)
+                case 'price_desc':
+                    return (Number(b.price_ht) || 0) - (Number(a.price_ht) || 0)
+                default:
+                    return 0
+            }
+        })
+    }, [baseFilteredArticles, selectedMetier, sortBy])
+
+    const hasActiveFilters =
+        Boolean(searchQuery.trim()) ||
+        selectedMetier !== 'TOUS' ||
+        categoryFilter !== 'all' ||
+        unitFilter !== 'all' ||
+        priceFilter !== 'all' ||
+        sortBy !== 'recent'
+
+    const resetFilters = () => {
+        setSearchQuery('')
+        setSelectedMetier('TOUS')
+        setCategoryFilter('all')
+        setUnitFilter('all')
+        setPriceFilter('all')
+        setSortBy('recent')
+    }
 
     const fmtEur = (val: number) =>
         `${val.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
 
     return (
         <div className="h-full flex flex-col overflow-hidden">
-            {/* Barre de recherche et toggle vue (Fixed) */}
-            <div className="flex flex-col md:flex-row gap-3 justify-between items-start md:items-center rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#131B2A] mb-3 shrink-0">
-                <div className="relative flex-1 w-full md:max-w-md">
-                    <Search
-                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
-                        size={17}
-                    />
-                    <input
-                        type="text"
-                        placeholder="Rechercher référence, ouvrage, prestation (ex: RAV D2, Échafaudage...)"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-800 dark:bg-[#0E1524] dark:text-white dark:placeholder-slate-500"
-                    />
+            {/* Barre de recherche, filtres et toggle vue (Fixed) */}
+            <div className="shrink-0 space-y-3 pb-3">
+                <FilterBar
+                    placeholder="Rechercher référence, ouvrage, prestation, métier (ex: RAV D2, échafaudage...)"
+                    searchValue={searchQuery}
+                    onSearchChange={setSearchQuery}
+                    sortValue={sortBy}
+                    onSortChange={setSortBy}
+                    sortOptions={SORT_OPTIONS}
+                    hasActiveFilters={hasActiveFilters}
+                    onResetFilters={resetFilters}
+                    resultsSummary={
+                        <span>
+                            <strong className="text-slate-800 dark:text-white">{filteredArticles.length}</strong>{' '}
+                            article{filteredArticles.length > 1 ? 's' : ''} trouvé{filteredArticles.length > 1 ? 's' : ''}
+                            {selectedMetier !== 'TOUS' && (
+                                <span className="ml-1 text-indigo-600 dark:text-indigo-400">
+                                    · {selectedMetier}
+                                </span>
+                            )}
+                        </span>
+                    }
+                    extraFilters={
+                        <>
+                            <CustomSelect
+                                value={categoryFilter}
+                                onChange={setCategoryFilter}
+                                options={CATEGORY_OPTIONS}
+                                icon={<Tag size={14} className="text-slate-400 shrink-0" />}
+                            />
+                            {unitOptions.length > 0 && (
+                                <CustomSelect
+                                    value={unitFilter}
+                                    onChange={setUnitFilter}
+                                    options={[{ label: 'Toutes les unités', value: 'all' }, ...unitOptions]}
+                                    icon={<Ruler size={14} className="text-slate-400 shrink-0" />}
+                                />
+                            )}
+                            <CustomSelect
+                                value={priceFilter}
+                                onChange={setPriceFilter}
+                                options={ARTICLE_PRICE_RANGE_OPTIONS}
+                                icon={<Euro size={14} className="text-slate-400 shrink-0" />}
+                            />
+                        </>
+                    }
+                >
+                    <ViewToggle viewMode={viewMode} onChange={setViewMode} />
+                </FilterBar>
+
+                {/* Onglets Filtres Métier BTP avec compteurs en direct */}
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                    {METIERS.map((m) => {
+                        const count = metierCounts[m] || 0
+                        const isActive = selectedMetier === m
+                        return (
+                            <button
+                                key={m}
+                                type="button"
+                                onClick={() => setSelectedMetier(m)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
+                                    isActive
+                                        ? 'bg-indigo-600 text-white shadow-xs'
+                                        : 'bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-50 dark:bg-[#131B2A] dark:text-slate-300 dark:border-slate-800 dark:hover:bg-[#1A2438]'
+                                }`}
+                            >
+                                <span>{m}</span>
+                                <span
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                                        isActive
+                                            ? 'bg-white/20 text-white'
+                                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                                    }`}
+                                >
+                                    {count}
+                                </span>
+                            </button>
+                        )
+                    })}
                 </div>
-                <ViewToggle viewMode={viewMode} onChange={setViewMode} />
             </div>
 
-            {/* Onglets Filtres Métier BTP */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-3 shrink-0 no-scrollbar">
-                {METIERS.map((m) => (
-                    <button
-                        key={m}
-                        onClick={() => setSelectedMetier(m)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
-                            selectedMetier === m
-                                ? 'bg-indigo-600 text-white shadow-xs'
-                                : 'bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-50 dark:bg-[#131B2A] dark:text-slate-300 dark:border-slate-800 dark:hover:bg-[#1A2438]'
-                        }`}
-                    >
-                        {m}
-                    </button>
-                ))}
-            </div>
-
-            {/* Contenu scrollable — identique à Devis, Factures, Clients, Chantiers */}
+            {/* Contenu scrollable */}
             <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar pb-6 space-y-4">
                 {filteredArticles.length === 0 && !isLoading ? (
-                    <div className="flex flex-col items-center justify-center rounded-[22px] border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131B2A] py-14 text-slate-400 dark:text-slate-500 text-sm">
+                    <div className="flex flex-col items-center justify-center rounded-[22px] border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131B2A] py-14 px-6 text-center text-slate-400 dark:text-slate-500 text-sm">
                         <Package size={28} className="mb-2 opacity-40" />
-                        <p className="font-semibold text-slate-700 dark:text-slate-300">
+                        <p className="font-bold text-slate-700 dark:text-slate-200">
                             Aucun article trouvé pour ce filtre
                         </p>
+                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">
+                            Essayez un autre mot-clé, code référence ou réinitialisez les filtres.
+                        </p>
+                        {hasActiveFilters && (
+                            <button
+                                type="button"
+                                onClick={resetFilters}
+                                className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+                            >
+                                <RotateCcw size={13} />
+                                Réinitialiser tous les filtres
+                            </button>
+                        )}
                     </div>
                 ) : viewMode === 'list' ? (
                     <DataTableShell>

@@ -29,7 +29,6 @@ import CompanyOrganigram from './CompanyOrganigram'
 import { TeamMember, CompanyTotals, computeCompanyTotals } from '@/lib/teamData'
 import StatusBadge from '@/components/ui/StatusBadge'
 import PillButton from '@/components/ui/PillButton'
-import OrgChart3D from './OrgChart3D'
 import { DataTableShell, TABLE_STYLES } from '@/components/ui/DataTable'
 
 interface TeamPerformanceClientProps {
@@ -38,7 +37,7 @@ interface TeamPerformanceClientProps {
 }
 
 type SortOption = 'ca' | 'devis_attente' | 'conversion' | 'chantiers' | 'clients' | 'nb_devis' | 'nb_factures'
-type ViewMode = 'organigramme' | 'org3d' | 'cards' | 'table'
+type ViewMode = 'organigramme' | 'cards' | 'table'
 
 export default function TeamPerformanceClient({
     initialMembers,
@@ -151,15 +150,15 @@ export default function TeamPerformanceClient({
                         <div className="flex items-center bg-slate-100 dark:bg-[#131B2A] border border-slate-200/90 dark:border-slate-800 rounded-xl p-1">
                             <button
                                 onClick={() => setViewMode('organigramme')}
-                                title="Vue Organigramme 3D Métal"
+                                title="Vue Organigramme"
                                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                                     viewMode === 'organigramme'
-                                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs font-semibold'
+                                        ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-xs font-semibold'
                                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                                 }`}
                             >
                                 <Network size={14} />
-                                <span className="hidden sm:inline">Organigramme 3D</span>
+                                <span className="hidden sm:inline">Organigramme</span>
                             </button>
                             <button
                                 onClick={() => setViewMode('cards')}
@@ -184,18 +183,6 @@ export default function TeamPerformanceClient({
                             >
                                 <TableIcon size={14} />
                                 <span className="hidden sm:inline">Tableau</span>
-                            </button>
-                            <button
-                                onClick={() => setViewMode('org3d')}
-                                title="Organigramme 3D Interactif"
-                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                                    viewMode === 'org3d'
-                                        ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-xs font-semibold'
-                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                }`}
-                            >
-                                <Network size={14} />
-                                <span className="hidden sm:inline">Vue 3D</span>
                             </button>
                         </div>
 
@@ -390,12 +377,7 @@ export default function TeamPerformanceClient({
                 {/* -------------------------------------------------------------
                     VIEW: CARDS OR MASTER TABLE
                    ------------------------------------------------------------- */}
-                {viewMode === 'org3d' ? (
-                    <OrgChart3D
-                        members={filteredAndSortedMembers}
-                        onSelectMember={setSelectedMember}
-                    />
-                ) : viewMode === 'cards' ? (
+                {viewMode === 'cards' ? (
                     <div className="space-y-3">
                         <div className="flex items-center justify-between">
                             <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
@@ -831,13 +813,15 @@ export default function TeamPerformanceClient({
                                         <Mail size={13} className="text-slate-400" />
                                         <span className="truncate">{selectedMember.email}</span>
                                     </a>
-                                    <a
-                                        href={`tel:${selectedMember.telephone}`}
-                                        className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-slate-50 dark:bg-[#0E1524] border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors"
-                                    >
-                                        <Phone size={13} className="text-slate-400" />
-                                        <span>{selectedMember.telephone}</span>
-                                    </a>
+                                    {selectedMember.telephone && (
+                                        <a
+                                            href={`tel:${selectedMember.telephone}`}
+                                            className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-slate-50 dark:bg-[#0E1524] border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors"
+                                        >
+                                            <Phone size={13} className="text-slate-400" />
+                                            <span>{selectedMember.telephone}</span>
+                                        </a>
+                                    )}
                                 </div>
 
                                 {/* Financial & Activity Indicators */}

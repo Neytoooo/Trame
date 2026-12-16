@@ -1,22 +1,19 @@
 'use client'
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
 import {
-    Network,
     ZoomIn,
     ZoomOut,
+    Maximize2,
     RotateCcw,
-    X,
-    Crown,
     HardHat,
-    ShieldCheck,
-    Briefcase,
+    ChevronDown,
+    ChevronUp,
     ArrowUpRight,
-    Sparkles
+    Users,
+    Building2,
 } from 'lucide-react'
-import CircularGlass3DBadge, { OrganigramNode } from './MetalBadge3D'
-import { TeamMember, CompanyTotals } from '@/lib/teamData'
+import type { TeamMember, CompanyTotals } from '@/lib/teamData'
 
 interface CompanyOrganigramProps {
     members: TeamMember[]
@@ -24,636 +21,1061 @@ interface CompanyOrganigramProps {
     onSelectMemberDetails?: (member: TeamMember) => void
 }
 
-interface WireConnection {
+type DepartmentKey =
+    | 'direction'
+    | 'travaux'
+    | 'affaires'
+    | 'etudes'
+    | 'finance'
+
+interface DepartmentMeta {
+    key: DepartmentKey
+    label: string
+    dotClass: string
+    pillClass: string
+}
+
+const DEPARTMENTS: Record<DepartmentKey, DepartmentMeta> = {
+    direction: {
+        key: 'direction',
+        label: 'Direction',
+        dotClass: 'bg-indigo-500',
+        pillClass:
+            'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-500/10 dark:text-indigo-300 dark:border-indigo-500/20',
+    },
+    travaux: {
+        key: 'travaux',
+        label: 'Travaux & Chantiers',
+        dotClass: 'bg-emerald-500',
+        pillClass:
+            'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20',
+    },
+    affaires: {
+        key: 'affaires',
+        label: 'Affaires & Commerce',
+        dotClass: 'bg-sky-500',
+        pillClass:
+            'bg-sky-50 text-sky-700 border-sky-200/80 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/20',
+    },
+    etudes: {
+        key: 'etudes',
+        label: 'Études & Métré',
+        dotClass: 'bg-violet-500',
+        pillClass:
+            'bg-violet-50 text-violet-700 border-violet-200/80 dark:bg-violet-500/10 dark:text-violet-300 dark:border-violet-500/20',
+    },
+    finance: {
+        key: 'finance',
+        label: 'Finance & Admin',
+        dotClass: 'bg-rose-500',
+        pillClass:
+            'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-500/10 dark:text-rose-300 dark:border-rose-500/20',
+    },
+}
+
+const AVATAR_STYLES: Record<TeamMember['accentColor'], string> = {
+    indigo:
+        'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/25',
+    emerald:
+        'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25',
+    amber:
+        'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/25',
+    sky:
+        'bg-sky-50 text-sky-700 border-sky-200/80 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/25',
+    rose:
+        'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/25',
+    violet:
+        'bg-violet-50 text-violet-700 border-violet-200/80 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/25',
+}
+
+const STATUS_DOT: Record<TeamMember['statut'], string> = {
+    Actif: 'bg-emerald-500',
+    'En chantier': 'bg-amber-500',
+    'En déplacement': 'bg-sky-500',
+    Congés: 'bg-slate-400',
+}
+
+// Layout geometry constants (px)
+const NODE_W = 264
+const NODE_H = 136
+const H_GAP = 28
+const V_GAP = 68
+const MIN_ZOOM = 0.35
+const MAX_ZOOM = 1.65
+
+interface TreeNode {
+    id: string
+    member: TeamMember
+    department: DepartmentKey
+    parentId: string | null
+    depth: number
+    children: TreeNode[]
+    totalDescendants: number
+}
+
+interface PositionedNode {
+    node: TreeNode
+    x: number
+    y: number
+}
+
+interface TreeEdge {
     id: string
     parentId: string
     childId: string
+    x1: number
+    y1: number
+    x2: number
+    y2: number
     path: string
-    isHighlighted: boolean
+}
+
+function classifyDepartment(role: string): DepartmentKey {
+    const r = (role || '').toLowerCase()
+    if (r.includes('compta') || r.includes('finance') || r.includes('trésor')) {
+        return 'finance'
+    }
+    if (
+        r.includes('direct') ||
+        r.includes('admin') ||
+        r.includes('gérant') ||
+        r.includes('gerant') ||
+        r.includes('pdg') ||
+        r.includes('fondateur')
+    ) {
+        return 'direction'
+    }
+    if (
+        r.includes('metreur') ||
+        r.includes('métreur') ||
+        r.includes('chiffreur') ||
+        r.includes('étude') ||
+        r.includes('etude')
+    ) {
+        return 'etudes'
+    }
+    if (
+        r.includes('affaires') ||
+        r.includes('charge') ||
+        r.includes('chargé') ||
+        r.includes('commercial')
+    ) {
+        return 'affaires'
+    }
+    return 'travaux'
+}
+
+function formatCurrency(val: number): string {
+    return new Intl.NumberFormat('fr-FR', {
+        style: 'currency',
+        currency: 'EUR',
+        maximumFractionDigits: 0,
+    }).format(val || 0)
+}
+
+function clamp(v: number, min: number, max: number): number {
+    return Math.min(max, Math.max(min, v))
+}
+
+function buildHierarchy(members: TeamMember[]): TreeNode | null {
+    if (!members || members.length === 0) return null
+
+    const rootCandidate =
+        members.find(
+            (m) => !m.manager_id && classifyDepartment(m.role) === 'direction'
+        ) ||
+        members.find((m) => !m.manager_id) ||
+        members.find((m) => classifyDepartment(m.role) === 'direction') ||
+        members[0]
+
+    const memberIds = new Set(members.map((m) => m.id))
+    const childrenMap = new Map<string, TeamMember[]>()
+    members.forEach((m) => childrenMap.set(m.id, []))
+
+    members.forEach((m) => {
+        if (m.id === rootCandidate.id) return
+        const validManagerId =
+            m.manager_id && m.manager_id !== m.id && memberIds.has(m.manager_id)
+                ? m.manager_id
+                : rootCandidate.id
+        childrenMap.get(validManagerId)!.push(m)
+    })
+
+    const visited = new Set<string>()
+
+    const buildNode = (
+        member: TeamMember,
+        parentId: string | null,
+        depth: number
+    ): TreeNode => {
+        visited.add(member.id)
+        const rawChildren = childrenMap.get(member.id) || []
+        const children: TreeNode[] = []
+
+        for (const child of rawChildren) {
+            if (!visited.has(child.id)) {
+                children.push(buildNode(child, member.id, depth + 1))
+            }
+        }
+
+        const totalDescendants = children.reduce(
+            (sum, c) => sum + 1 + c.totalDescendants,
+            0
+        )
+
+        return {
+            id: member.id,
+            member,
+            department: classifyDepartment(member.role),
+            parentId,
+            depth,
+            children,
+            totalDescendants,
+        }
+    }
+
+    const root = buildNode(rootCandidate, null, 0)
+
+    // Attach any remaining members from disconnected cycles directly to root
+    members.forEach((m) => {
+        if (!visited.has(m.id)) {
+            const attached = buildNode(m, root.id, 1)
+            root.children.push(attached)
+            root.totalDescendants += 1 + attached.totalDescendants
+        }
+    })
+
+    return root
+}
+
+function layoutTree(
+    root: TreeNode | null,
+    collapsedIds: Set<string>
+): {
+    nodes: PositionedNode[]
+    edges: TreeEdge[]
+    width: number
+    height: number
+} {
+    if (!root) {
+        return { nodes: [], edges: [], width: 0, height: 0 }
+    }
+
+    const subtreeWidths = new Map<string, number>()
+
+    const measure = (node: TreeNode): number => {
+        const visibleChildren = collapsedIds.has(node.id) ? [] : node.children
+        if (visibleChildren.length === 0) {
+            subtreeWidths.set(node.id, NODE_W)
+            return NODE_W
+        }
+        const childrenTotal =
+            visibleChildren.reduce((sum, c) => sum + measure(c), 0) +
+            H_GAP * (visibleChildren.length - 1)
+        const w = Math.max(NODE_W, childrenTotal)
+        subtreeWidths.set(node.id, w)
+        return w
+    }
+
+    const totalWidth = measure(root)
+    const nodes: PositionedNode[] = []
+    const edges: TreeEdge[] = []
+    let maxDepth = 0
+
+    const place = (node: TreeNode, leftX: number, depth: number) => {
+        maxDepth = Math.max(maxDepth, depth)
+        const w = subtreeWidths.get(node.id) || NODE_W
+        const x = leftX + (w - NODE_W) / 2
+        const y = depth * (NODE_H + V_GAP)
+
+        nodes.push({ node, x, y })
+
+        const visibleChildren = collapsedIds.has(node.id) ? [] : node.children
+        if (visibleChildren.length === 0) return
+
+        const childrenBlockWidth =
+            visibleChildren.reduce(
+                (sum, c) => sum + (subtreeWidths.get(c.id) || NODE_W),
+                0
+            ) +
+            H_GAP * (visibleChildren.length - 1)
+
+        let cursorX = leftX + (w - childrenBlockWidth) / 2
+
+        for (const child of visibleChildren) {
+            const childW = subtreeWidths.get(child.id) || NODE_W
+            const childX = cursorX + (childW - NODE_W) / 2
+            const childY = (depth + 1) * (NODE_H + V_GAP)
+
+            const x1 = x + NODE_W / 2
+            const y1 = y + NODE_H
+            const x2 = childX + NODE_W / 2
+            const y2 = childY
+            const dy = y2 - y1
+            const path = `M ${x1} ${y1} C ${x1} ${y1 + dy * 0.55}, ${x2} ${y2 - dy * 0.55}, ${x2} ${y2}`
+
+            edges.push({
+                id: `${node.id}->${child.id}`,
+                parentId: node.id,
+                childId: child.id,
+                x1,
+                y1,
+                x2,
+                y2,
+                path,
+            })
+
+            place(child, cursorX, depth + 1)
+            cursorX += childW + H_GAP
+        }
+    }
+
+    place(root, 0, 0)
+
+    const totalHeight = (maxDepth + 1) * NODE_H + maxDepth * V_GAP
+
+    return {
+        nodes,
+        edges,
+        width: totalWidth,
+        height: totalHeight,
+    }
 }
 
 export default function CompanyOrganigram({
     members,
-    companyTotals,
-    onSelectMemberDetails
+    onSelectMemberDetails,
 }: CompanyOrganigramProps) {
-    const [zoom, setZoom] = useState<number>(1)
-    const [badgeTheme, setBadgeTheme] = useState<'metallic' | 'ruby'>('ruby')
-    const [activeNodeId, setActiveNodeId] = useState<string | null>(null)
-    const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
-    const [selectedNodeForModal, setSelectedNodeForModal] = useState<OrganigramNode | null>(null)
+    const viewportRef = useRef<HTMLDivElement>(null)
 
-    const treeContainerRef = useRef<HTMLDivElement>(null)
-    const [wires, setWires] = useState<WireConnection[]>([])
+    const [zoom, setZoom] = useState(1)
+    const [pan, setPan] = useState({ x: 0, y: 0 })
+    const [isPanning, setIsPanning] = useState(false)
+    const [isCameraAnimating, setIsCameraAnimating] = useState(false)
+    const [hoveredId, setHoveredId] = useState<string | null>(null)
+    const [activeDept, setActiveDept] = useState<DepartmentKey | null>(null)
+    const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set())
 
-    // Arbre hiérarchique dynamique et réactif selon les collaborateurs réels
-    const organigramNodes: OrganigramNode[] = useMemo(() => {
-        if (!members || members.length === 0) return []
+    // Mutable refs for lag-free pointer & wheel gestures
+    const zoomRef = useRef(zoom)
+    const panRef = useRef(pan)
+    zoomRef.current = zoom
+    panRef.current = pan
 
-        // 1. Trouver le nœud racine (Direction Générale / Niveau 1)
-        // Priorité : un admin dont manager_id est null, ou le premier membre
-        const rootCandidate = members.find(m => !m.manager_id && (m.role.toLowerCase().includes('admin') || m.role.toLowerCase().includes('direction')))
-            || members.find(m => !m.manager_id)
-            || members[0]
+    const dragStateRef = useRef<{
+        active: boolean
+        pointerId: number | null
+        startX: number
+        startY: number
+        originPanX: number
+        originPanY: number
+        moved: boolean
+    }>({
+        active: false,
+        pointerId: null,
+        startX: 0,
+        startY: 0,
+        originPanX: 0,
+        originPanY: 0,
+        moved: false,
+    })
 
-        const rootId = rootCandidate.id
+    const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const hasFittedRef = useRef(false)
 
-        // Helper pour mapper le département et le poste complet selon le rôle
-        const getDeptAndPoste = (role: string): {
-            dept: 'Direction' | 'Travaux & Chantiers' | 'Affaires & Commerce' | 'Études & Métré' | 'Finance & Admin'
-            poste: string
-            accent: 'indigo' | 'emerald' | 'amber' | 'sky' | 'rose' | 'violet'
-        } => {
-            const r = (role || '').toLowerCase()
-            if (r.includes('admin') || r.includes('direct')) {
-                return { dept: 'Direction', poste: 'Président & Directeur Général BTP', accent: 'indigo' }
-            }
-            if (r.includes('conducteur') || r.includes('travaux')) {
-                return { dept: 'Travaux & Chantiers', poste: 'Conduite de Travaux & Chantier', accent: 'emerald' }
-            }
-            if (r.includes('chef') || r.includes('chantier')) {
-                return { dept: 'Travaux & Chantiers', poste: 'Chef de Chantier - Gros Œuvre & Structure', accent: 'amber' }
-            }
-            if (r.includes('affaires') || r.includes('charge') || r.includes('commercial')) {
-                return { dept: 'Affaires & Commerce', poste: 'Responsable Commercial & Chargé d\'Affaires BTP', accent: 'sky' }
-            }
-            if (r.includes('metreur') || r.includes('chiffreur') || r.includes('étude')) {
-                return { dept: 'Études & Métré', poste: 'Responsable Études de Prix, DQE & Métrés', accent: 'indigo' }
-            }
-            if (r.includes('compta') || r.includes('finance')) {
-                return { dept: 'Finance & Admin', poste: 'Responsable Comptabilité, Facturation & Trésorerie', accent: 'rose' }
-            }
-            return { dept: 'Travaux & Chantiers', poste: role, accent: 'indigo' }
-        }
+    const triggerCameraTransition = useCallback(() => {
+        setIsCameraAnimating(true)
+        if (animTimerRef.current) clearTimeout(animTimerRef.current)
+        animTimerRef.current = setTimeout(() => {
+            setIsCameraAnimating(false)
+        }, 240)
+    }, [])
 
-        // 2. Associer chaque collaborateur à son manager
-        const nodes = members.map((m, idx) => {
-            const isRoot = m.id === rootId
-            let effectiveManagerId: string | null = null
-
-            if (!isRoot) {
-                if (m.manager_id && members.some(other => other.id === m.manager_id && other.id !== m.id)) {
-                    effectiveManagerId = m.manager_id
-                } else {
-                    effectiveManagerId = rootId
-                }
-            }
-
-            const { dept, poste, accent } = getDeptAndPoste(m.role)
-
-            return {
-                id: m.id,
-                memberId: m.id,
-                nom: m.nom || 'Collaborateur',
-                prenom: m.prenom || '',
-                role: m.role || 'Collaborateur',
-                posteComplet: poste,
-                departement: dept,
-                niveau: isRoot ? 1 : 2,
-                email: m.email || '',
-                telephone: m.telephone || '',
-                initials: m.initials || `${m.prenom?.[0] || 'U'}${m.nom?.[0] || ''}`.toUpperCase(),
-                accentColor: m.accentColor || accent,
-                statut: m.statut || 'Actif',
-                managerId: effectiveManagerId,
-                subordinateIds: [] as string[],
-                caEncaisse: m.caEncaisse || 0,
-                devisEnAttente: m.devisEnAttente || 0,
-                nbChantiers: m.nbChantiers || 0,
-                matricule: `${String(idx + 1).padStart(3, '0')}-BTP`
-            } as OrganigramNode
-        })
-
-        // 3. Calculer les subordonnés directs
-        nodes.forEach(node => {
-            node.subordinateIds = nodes
-                .filter(n => n.managerId === node.id)
-                .map(n => n.id)
-        })
-
-        // 4. Calculer la profondeur hiérarchique (niveau 1, 2, ou 3)
-        nodes.forEach(node => {
-            if (!node.managerId) {
-                node.niveau = 1
-            } else {
-                const parent = nodes.find(n => n.id === node.managerId)
-                if (parent?.niveau === 1) {
-                    node.niveau = 2
-                } else {
-                    node.niveau = 3
-                }
-            }
-        })
-
-        return nodes
-    }, [members, companyTotals])
-
-    // Groupements hiérarchiques réactifs
-    const level1Nodes = useMemo(() => organigramNodes.filter(n => n.niveau === 1), [organigramNodes])
-    const level2Nodes = useMemo(() => organigramNodes.filter(n => n.niveau === 2), [organigramNodes])
-
-    const hoveredNode = useMemo(() => {
-        return organigramNodes.find(n => n.id === hoveredNodeId)
-    }, [hoveredNodeId, organigramNodes])
-
-    const isConnectedToHovered = (nodeId: string) => {
-        if (!hoveredNode) return false
-        if (nodeId === hoveredNode.id) return true
-        if (nodeId === hoveredNode.managerId) return true
-        if (hoveredNode.subordinateIds.includes(nodeId)) return true
-        return false
-    }
-
-    const getManagerName = (managerId: string | null) => {
-        if (!managerId) return null
-        const m = organigramNodes.find(n => n.id === managerId)
-        return m ? `${m.prenom} ${m.nom}` : null
-    }
-
-    // =========================================================================
-    // CALCUL DYNAMIQUE DES FILS / CÂBLES COURBÉS (BÉZIER DIRECT ENTRE CERCLES)
-    // =========================================================================
-    const calculateWires = useCallback(() => {
-        if (!treeContainerRef.current) return
-        const container = treeContainerRef.current
-        const containerRect = container.getBoundingClientRect()
-
-        const newWires: WireConnection[] = []
-
-        // Parcours de tous les nœuds ayant un supérieur (managerId)
-        organigramNodes.forEach(childNode => {
-            if (!childNode.managerId) return
-
-            const parentEl = container.querySelector(`[data-node-id="${childNode.managerId}"]`) as HTMLElement
-            const childEl = container.querySelector(`[data-node-id="${childNode.id}"]`) as HTMLElement
-
-            if (!parentEl || !childEl) return
-
-            const parentBadge = (parentEl.querySelector('.perspective-1000') || parentEl) as HTMLElement
-            const childBadge = (childEl.querySelector('.perspective-1000') || childEl) as HTMLElement
-
-            const pRect = parentBadge.getBoundingClientRect()
-            const cRect = childBadge.getBoundingClientRect()
-
-            // Point de départ : bas du cercle parent
-            const startX = (pRect.left + pRect.width / 2) - containerRect.left + container.scrollLeft
-            const startY = pRect.bottom - containerRect.top + container.scrollTop - 4
-
-            // Point d'arrivée : haut du cercle enfant
-            const endX = (cRect.left + cRect.width / 2) - containerRect.left + container.scrollLeft
-            const endY = cRect.top - containerRect.top + container.scrollTop + 4
-
-            // Courbure de Bézier naturelle (comme dessiné dans le schéma Paint)
-            const deltaY = endY - startY
-            const cpY1 = startY + deltaY * 0.55
-            const cpY2 = endY - deltaY * 0.55
-
-            const path = `M ${startX} ${startY} C ${startX} ${cpY1}, ${endX} ${cpY2}, ${endX} ${endY}`
-
-            // Vérifie si le fil est surligné (si le parent ou l'enfant est survolé)
-            const isHighlighted =
-                hoveredNodeId === childNode.id ||
-                hoveredNodeId === childNode.managerId
-
-            newWires.push({
-                id: `wire-${childNode.managerId}-${childNode.id}`,
-                parentId: childNode.managerId,
-                childId: childNode.id,
-                path,
-                isHighlighted
-            })
-        })
-
-        setWires(newWires)
-    }, [organigramNodes, hoveredNodeId])
-
-    // Recalculer les fils au montage, au zoom, au redimensionnement et au changement d'organigramme
     useEffect(() => {
-        calculateWires()
-        const timer1 = setTimeout(calculateWires, 50)
-        const timer2 = setTimeout(calculateWires, 200)
-        window.addEventListener('resize', calculateWires)
         return () => {
-            clearTimeout(timer1)
-            clearTimeout(timer2)
-            window.removeEventListener('resize', calculateWires)
+            if (animTimerRef.current) clearTimeout(animTimerRef.current)
         }
-    }, [calculateWires, zoom, organigramNodes])
+    }, [])
+
+    // Build hierarchy and deterministic layout
+    const treeRoot = useMemo(() => buildHierarchy(members), [members])
+    const { nodes, edges, width: treeWidth, height: treeHeight } = useMemo(
+        () => layoutTree(treeRoot, collapsedIds),
+        [treeRoot, collapsedIds]
+    )
+
+    // Map nodeId -> TreeNode for fast lineage lookup
+    const nodeById = useMemo(() => {
+        const map = new Map<string, TreeNode>()
+        nodes.forEach(({ node }) => map.set(node.id, node))
+        return map
+    }, [nodes])
+
+    // Active departments present in the organization
+    const presentDepartments = useMemo(() => {
+        const counts = new Map<DepartmentKey, number>()
+        members.forEach((m) => {
+            const d = classifyDepartment(m.role)
+            counts.set(d, (counts.get(d) || 0) + 1)
+        })
+        const order: DepartmentKey[] = [
+            'direction',
+            'travaux',
+            'affaires',
+            'etudes',
+            'finance',
+        ]
+        return order
+            .filter((k) => (counts.get(k) || 0) > 0)
+            .map((k) => ({ ...DEPARTMENTS[k], count: counts.get(k)! }))
+    }, [members])
+
+    // Compute highlighted lineage (ancestors + direct children) for hovered node
+    const highlightedSet = useMemo(() => {
+        if (!hoveredId) return null
+        const nodeIds = new Set<string>()
+        const edgeIds = new Set<string>()
+
+        const current = nodeById.get(hoveredId)
+        if (!current) return null
+
+        nodeIds.add(current.id)
+
+        // Walk up to root
+        let cursor: TreeNode | undefined = current
+        while (cursor?.parentId) {
+            edgeIds.add(`${cursor.parentId}->${cursor.id}`)
+            nodeIds.add(cursor.parentId)
+            cursor = nodeById.get(cursor.parentId)
+        }
+
+        // Direct children
+        current.children.forEach((child) => {
+            if (nodeById.has(child.id)) {
+                nodeIds.add(child.id)
+                edgeIds.add(`${current.id}->${child.id}`)
+            }
+        })
+
+        return { nodeIds, edgeIds }
+    }, [hoveredId, nodeById])
+
+    // Fit the full tree neatly into the viewport
+    const fitToScreen = useCallback(
+        (animate = true) => {
+            const vp = viewportRef.current
+            if (!vp || treeWidth === 0 || treeHeight === 0) return
+
+            const rect = vp.getBoundingClientRect()
+            if (rect.width === 0 || rect.height === 0) return
+
+            const padX = 48
+            const padTop = 52
+            const padBottom = 72
+            const availW = Math.max(120, rect.width - padX * 2)
+            const availH = Math.max(120, rect.height - padTop - padBottom)
+
+            const nextZoom = clamp(
+                Math.min(availW / treeWidth, availH / treeHeight, 1),
+                MIN_ZOOM,
+                1
+            )
+            const nextX = (rect.width - treeWidth * nextZoom) / 2
+            const nextY =
+                padTop + Math.max(0, (availH - treeHeight * nextZoom) / 2)
+
+            if (animate) triggerCameraTransition()
+            setZoom(Number(nextZoom.toFixed(3)))
+            setPan({ x: Math.round(nextX), y: Math.round(nextY) })
+        },
+        [treeWidth, treeHeight, triggerCameraTransition]
+    )
+
+    // Auto-fit on mount and when container resizes before user has manually panned
+    useEffect(() => {
+        const vp = viewportRef.current
+        if (!vp) return
+
+        const observer = new ResizeObserver(() => {
+            if (!hasFittedRef.current) {
+                hasFittedRef.current = true
+                fitToScreen(false)
+            }
+        })
+        observer.observe(vp)
+
+        // Fallback initial fit
+        const raf = requestAnimationFrame(() => {
+            if (!hasFittedRef.current) {
+                hasFittedRef.current = true
+                fitToScreen(false)
+            }
+        })
+
+        return () => {
+            observer.disconnect()
+            cancelAnimationFrame(raf)
+        }
+    }, [fitToScreen])
+
+    // Re-fit smoothly when member count changes
+    useEffect(() => {
+        if (hasFittedRef.current) {
+            fitToScreen(true)
+        }
+    }, [members.length, fitToScreen])
+
+    // Smooth wheel zoom centered on cursor position
+    useEffect(() => {
+        const vp = viewportRef.current
+        if (!vp) return
+
+        const handleWheel = (e: WheelEvent) => {
+            e.preventDefault()
+
+            const rect = vp.getBoundingClientRect()
+            const cursorX = e.clientX - rect.left
+            const cursorY = e.clientY - rect.top
+
+            const oldZoom = zoomRef.current
+            const oldPan = panRef.current
+
+            // Smooth exponential scaling works well for both mouse wheels and trackpads
+            const delta = clamp(e.deltaY, -120, 120)
+            const factor = Math.exp(-delta * 0.0022)
+            const nextZoom = clamp(oldZoom * factor, MIN_ZOOM, MAX_ZOOM)
+
+            if (Math.abs(nextZoom - oldZoom) < 0.0005) return
+
+            const worldX = (cursorX - oldPan.x) / oldZoom
+            const worldY = (cursorY - oldPan.y) / oldZoom
+
+            setIsCameraAnimating(false)
+            setZoom(nextZoom)
+            setPan({
+                x: cursorX - worldX * nextZoom,
+                y: cursorY - worldY * nextZoom,
+            })
+        }
+
+        vp.addEventListener('wheel', handleWheel, { passive: false })
+        return () => vp.removeEventListener('wheel', handleWheel)
+    }, [])
+
+    // Zoom by button around viewport center
+    const zoomByStep = useCallback(
+        (direction: 1 | -1) => {
+            const vp = viewportRef.current
+            if (!vp) return
+
+            const rect = vp.getBoundingClientRect()
+            const cx = rect.width / 2
+            const cy = rect.height / 2
+
+            const oldZoom = zoomRef.current
+            const oldPan = panRef.current
+            const nextZoom = clamp(
+                Math.round((oldZoom + direction * 0.15) * 100) / 100,
+                MIN_ZOOM,
+                MAX_ZOOM
+            )
+
+            const worldX = (cx - oldPan.x) / oldZoom
+            const worldY = (cy - oldPan.y) / oldZoom
+
+            triggerCameraTransition()
+            setZoom(nextZoom)
+            setPan({
+                x: cx - worldX * nextZoom,
+                y: cy - worldY * nextZoom,
+            })
+        },
+        [triggerCameraTransition]
+    )
+
+    const resetZoom100 = useCallback(() => {
+        const vp = viewportRef.current
+        if (!vp) return
+        const rect = vp.getBoundingClientRect()
+        const nextX = (rect.width - treeWidth) / 2
+        const nextY = Math.max(48, (rect.height - treeHeight) / 2)
+
+        triggerCameraTransition()
+        setZoom(1)
+        setPan({ x: Math.round(nextX), y: Math.round(nextY) })
+    }, [treeWidth, treeHeight, triggerCameraTransition])
+
+    // Pointer drag / pan handlers (captures pointer only after drag threshold so card clicks work reliably)
+    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (e.button !== 0 && e.button !== 1) return
+        if ((e.target as HTMLElement).closest('button')) return
+
+        dragStateRef.current = {
+            active: true,
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            originPanX: panRef.current.x,
+            originPanY: panRef.current.y,
+            moved: false,
+        }
+        setIsCameraAnimating(false)
+    }
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!dragStateRef.current.active) return
+        const dx = e.clientX - dragStateRef.current.startX
+        const dy = e.clientY - dragStateRef.current.startY
+
+        if (!dragStateRef.current.moved && Math.hypot(dx, dy) > 4) {
+            dragStateRef.current.moved = true
+            setIsPanning(true)
+            if (
+                dragStateRef.current.pointerId !== null &&
+                !e.currentTarget.hasPointerCapture(dragStateRef.current.pointerId)
+            ) {
+                try {
+                    e.currentTarget.setPointerCapture(dragStateRef.current.pointerId)
+                } catch {
+                    // ignore if pointer is no longer active
+                }
+            }
+        }
+
+        if (dragStateRef.current.moved) {
+            setPan({
+                x: dragStateRef.current.originPanX + dx,
+                y: dragStateRef.current.originPanY + dy,
+            })
+        }
+    }
+
+    const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!dragStateRef.current.active) return
+        const wasMoved = dragStateRef.current.moved
+        dragStateRef.current.active = false
+        dragStateRef.current.pointerId = null
+        setIsPanning(false)
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId)
+        }
+        if (wasMoved) {
+            // Clear moved flag right after any synthetic click tick
+            setTimeout(() => {
+                dragStateRef.current.moved = false
+            }, 0)
+        }
+    }
+
+    const toggleCollapse = (nodeId: string, e: React.MouseEvent) => {
+        e.stopPropagation()
+        setCollapsedIds((prev) => {
+            const next = new Set(prev)
+            if (next.has(nodeId)) {
+                next.delete(nodeId)
+            } else {
+                next.add(nodeId)
+            }
+            return next
+        })
+    }
+
+    if (!treeRoot) {
+        return (
+            <div className="flex-1 flex flex-col items-center justify-center rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#131B2A] p-12 text-center">
+                <div className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 mb-3">
+                    <Building2 size={20} />
+                </div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Aucun collaborateur dans l&apos;organigramme
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Ajoutez des membres à votre équipe pour visualiser la structure hiérarchique.
+                </p>
+            </div>
+        )
+    }
 
     return (
-        <div className="relative flex-1 flex flex-col min-h-0 bg-[#070B12]/95 rounded-3xl border border-white/10 shadow-2xl backdrop-blur-md overflow-hidden">
-            {/* =========================================================================
-                1. EN-TÊTE ÉPURÉ
-               ========================================================================= */}
-            <div className="shrink-0 px-5 py-3 border-b border-white/10 bg-slate-950/50 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 z-20">
-                <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-white/30 to-white/5 border border-white/30 shadow-sm flex items-center justify-center">
-                        <Network size={16} className="text-blue-400" />
-                    </div>
-                    <div>
-                        <h2 className="text-sm font-bold text-white tracking-tight flex items-center gap-2">
-                            Organigramme Hiérarchique
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300 border border-white/15">
-                                Badges Ronds 3D & Fils Connectés
-                            </span>
-                        </h2>
-                        <p className="text-[11px] text-slate-400">
-                            Fils directs connectés entre collaborateurs. Survolez un badge pour voir sa section.
-                        </p>
-                    </div>
+        <div className="relative flex-1 flex flex-col min-h-0 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0D1320] overflow-hidden shadow-xs">
+            {/* Top Minimal Toolbar */}
+            <div className="shrink-0 px-4 py-2.5 bg-white/90 dark:bg-[#131B2A]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 z-20">
+                <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                        onClick={() => setActiveDept(null)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            activeDept === null
+                                ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                        }`}
+                    >
+                        <Users size={12} />
+                        <span>Tous</span>
+                        <span
+                            className={`text-[10px] font-mono ${
+                                activeDept === null
+                                    ? 'text-slate-300 dark:text-slate-600'
+                                    : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                        >
+                            {members.length}
+                        </span>
+                    </button>
+
+                    {presentDepartments.map((dept) => {
+                        const isActive = activeDept === dept.key
+                        return (
+                            <button
+                                key={dept.key}
+                                onClick={() =>
+                                    setActiveDept((prev) =>
+                                        prev === dept.key ? null : dept.key
+                                    )
+                                }
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                                    isActive
+                                        ? dept.pillClass
+                                        : 'border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                                }`}
+                            >
+                                <span
+                                    className={`w-1.5 h-1.5 rounded-full ${dept.dotClass}`}
+                                />
+                                <span>{dept.label}</span>
+                                <span className="text-[10px] font-mono opacity-60">
+                                    {dept.count}
+                                </span>
+                            </button>
+                        )
+                    })}
                 </div>
 
-                {/* Légende Hiérarchie 3D + Zoom */}
-                <div className="flex items-center gap-2">
-                    <div className="hidden sm:flex items-center bg-white/[0.06] border border-white/10 rounded-xl px-2.5 py-1 text-xs gap-3">
-                        <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]" />
-                            <span className="text-[11px] font-semibold text-rose-200">Direction (Rubis)</span>
-                        </div>
-                        <span className="text-white/20">|</span>
-                        <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-slate-300 shadow-[0_0_8px_#cbd5e1]" />
-                            <span className="text-[11px] font-semibold text-slate-300">Équipe (Obsidienne)</span>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center bg-white/[0.06] border border-white/10 rounded-xl p-0.5 text-xs text-slate-300">
-                        <button
-                            onClick={() => setZoom(prev => Math.max(prev - 0.1, 0.65))}
-                            title="Zoom arrière"
-                            className="p-1.5 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
-                        >
-                            <ZoomOut size={13} />
-                        </button>
-                        <span className="px-2 font-mono text-[11px] text-slate-400">
-                            {Math.round(zoom * 100)}%
-                        </span>
-                        <button
-                            onClick={() => setZoom(prev => Math.min(prev + 0.1, 1.35))}
-                            title="Zoom avant"
-                            className="p-1.5 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
-                        >
-                            <ZoomIn size={13} />
-                        </button>
-                        <button
-                            onClick={() => setZoom(1)}
-                            title="Réinitialiser"
-                            className="p-1.5 hover:text-white hover:bg-white/10 rounded-lg transition-colors border-l border-white/10 ml-0.5"
-                        >
-                            <RotateCcw size={12} />
-                        </button>
-                    </div>
+                <div className="hidden md:flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                    <span>Cliquez sur une carte pour ouvrir la fiche collaborateur</span>
                 </div>
             </div>
 
-            {/* =========================================================================
-                2. TOILE PRINCIPALE : BADGES RONDS + FILS SVG COURBÉS INTERCONNECTÉS
-               ========================================================================= */}
+            {/* Interactive Pan & Zoom Canvas */}
             <div
-                ref={treeContainerRef}
-                onScroll={calculateWires}
-                className="relative flex-1 overflow-auto p-6 sm:p-12 select-none flex flex-col items-center custom-scrollbar"
-                style={{
-                    backgroundImage: `
-                        radial-gradient(circle at 50% 12%, rgba(225, 29, 72, 0.08) 0%, transparent 60%),
-                        radial-gradient(circle at 20% 70%, rgba(59, 130, 246, 0.05) 0%, transparent 50%),
-                        linear-gradient(to right, rgba(255, 255, 255, 0.015) 1px, transparent 1px),
-                        linear-gradient(to bottom, rgba(255, 255, 255, 0.015) 1px, transparent 1px)
-                    `,
-                    backgroundSize: '100% 100%, 100% 100%, 36px 36px, 36px 36px'
-                }}
+                ref={viewportRef}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                className={`relative flex-1 min-h-0 overflow-hidden select-none touch-none ${
+                    isPanning ? 'cursor-grabbing' : 'cursor-grab'
+                }`}
             >
-                {/* -------------------------------------------------------------
-                    CALQUE SVG D'ARRIÈRE-PLAN : LES VRAIS FILS COURBÉS ENTRE BADGES
-                   ------------------------------------------------------------- */}
-                <svg
-                    className="absolute inset-0 w-full h-full pointer-events-none z-0"
-                    style={{ minWidth: '100%', minHeight: '100%' }}
-                >
-                    <defs>
-                        {/* Dégradé métallique pour les câbles au repos */}
-                        <linearGradient id="wireGradientDefault" x1="0%" y1="0%" x2="0%" y2="100%">
-                            <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.8" />
-                            <stop offset="50%" stopColor="#64748b" stopOpacity="0.7" />
-                            <stop offset="100%" stopColor="#475569" stopOpacity="0.8" />
-                        </linearGradient>
-
-                        {/* Dégradé lumineux pour les câbles actifs */}
-                        <linearGradient id="wireGradientActive" x1="0%" y1="0%" x2="0%" y2="100%">
-                            <stop offset="0%" stopColor="#60a5fa" stopOpacity="1" />
-                            <stop offset="50%" stopColor="#818cf8" stopOpacity="1" />
-                            <stop offset="100%" stopColor="#34d399" stopOpacity="1" />
-                        </linearGradient>
-
-                        {/* Filtre de lueur intense pour les fils */}
-                        <filter id="wireGlow" x="-20%" y="-20%" width="140%" height="140%">
-                            <feDropShadow dx="0" dy="0" stdDeviation="3.5" floodColor="#60a5fa" floodOpacity="0.85" />
-                        </filter>
-                    </defs>
-
-                    {/* DESSIN DE CHAQUE FIL COURBÉ SELON LA HIÉRARCHIE */}
-                    {wires.map(wire => (
-                        <g key={wire.id}>
-                            {/* Câble d'ombre portée */}
-                            <path
-                                d={wire.path}
-                                fill="none"
-                                stroke="#000000"
-                                strokeWidth={wire.isHighlighted ? "6" : "4"}
-                                strokeOpacity="0.6"
-                                strokeLinecap="round"
-                            />
-
-                            {/* Câble physique courbé */}
-                            <path
-                                d={wire.path}
-                                fill="none"
-                                stroke={wire.isHighlighted ? "url(#wireGradientActive)" : "url(#wireGradientDefault)"}
-                                strokeWidth={wire.isHighlighted ? "3.5" : "2.5"}
-                                strokeLinecap="round"
-                                filter={wire.isHighlighted ? "url(#wireGlow)" : undefined}
-                                className="transition-all duration-300"
-                            />
-
-                            {/* Impulsion lumineuse animée voyageant le long du fil */}
-                            <circle r={wire.isHighlighted ? "4.5" : "3"} fill={wire.isHighlighted ? "#ffffff" : "#93c5fd"}>
-                                <animateMotion
-                                    path={wire.path}
-                                    dur={wire.isHighlighted ? "1.8s" : "3.2s"}
-                                    repeatCount="indefinite"
-                                />
-                            </circle>
-                        </g>
-                    ))}
-                </svg>
-
-                {/* -------------------------------------------------------------
-                    CONTENEUR DES NŒUDS RONDS (ARBRE HIÉRARCHIQUE)
-                   ------------------------------------------------------------- */}
+                {/* Subtle Dot Grid Pattern (Light & Dark) */}
                 <div
-                    className="relative flex flex-col items-center transition-transform duration-200 origin-top z-10"
+                    className="pointer-events-none absolute inset-0 opacity-100 dark:opacity-0"
                     style={{
-                        transform: `scale(${zoom})`,
-                        width: 'max-content',
-                        minWidth: '100%'
+                        backgroundImage:
+                            'radial-gradient(circle, rgba(15, 23, 42, 0.11) 1px, transparent 1px)',
+                        backgroundSize: `${Math.max(16, 24 * zoom)}px ${Math.max(16, 24 * zoom)}px`,
+                        backgroundPosition: `${pan.x}px ${pan.y}px`,
                     }}
-                >
-                    {/* =========================================================
-                        NIVEAU 1 : DIRECTION GÉNÉRALE (Racine au sommet)
-                       ========================================================= */}
-                    {level1Nodes.length > 0 && (
-                        <div className="flex flex-wrap justify-center items-center gap-10 mb-16 sm:mb-20">
-                            {level1Nodes.map(node => (
-                                <CircularGlass3DBadge
-                                    key={node.id}
-                                    node={node}
-                                    managerName={null}
-                                    theme={badgeTheme}
-                                    isHighlighted={isConnectedToHovered(node.id)}
-                                    isSelected={activeNodeId === node.id}
-                                    isManagerOfHovered={hoveredNode?.managerId === node.id}
-                                    isSubordinateOfHovered={hoveredNode?.subordinateIds.includes(node.id)}
-                                    onSelect={() => {
-                                        setActiveNodeId(node.id)
-                                        setSelectedNodeForModal(node)
-                                    }}
-                                    onHover={(h) => {
-                                        setHoveredNodeId(h ? node.id : null)
-                                        calculateWires()
-                                    }}
-                                />
-                            ))}
-                        </div>
-                    )}
+                />
+                <div
+                    className="pointer-events-none absolute inset-0 opacity-0 dark:opacity-100"
+                    style={{
+                        backgroundImage:
+                            'radial-gradient(circle, rgba(148, 163, 184, 0.14) 1px, transparent 1px)',
+                        backgroundSize: `${Math.max(16, 24 * zoom)}px ${Math.max(16, 24 * zoom)}px`,
+                        backgroundPosition: `${pan.x}px ${pan.y}px`,
+                    }}
+                />
 
-                    {/* =========================================================
-                        NIVEAU 2 & NIVEAU 3 : BRANCHES PAR PÔLES ET RESPONSABLES
-                       ========================================================= */}
-                    <div className="flex flex-wrap justify-center items-start gap-12 sm:gap-20 pb-16">
-                        {level2Nodes.map(l2Node => {
-                            const subordinates = organigramNodes.filter(n => n.managerId === l2Node.id)
+                {/* Transformed World Layer */}
+                <div
+                    style={{
+                        width: treeWidth,
+                        height: treeHeight,
+                        transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                        transformOrigin: '0 0',
+                        transition: isCameraAnimating
+                            ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+                            : 'none',
+                    }}
+                    className="relative will-change-transform"
+                >
+                    {/* Crisp SVG Bézier Connectors */}
+                    <svg
+                        width={treeWidth}
+                        height={treeHeight}
+                        viewBox={`0 0 ${treeWidth} ${treeHeight}`}
+                        className="absolute inset-0 overflow-visible pointer-events-none"
+                    >
+                        {edges.map((edge) => {
+                            const isEdgeHighlighted =
+                                highlightedSet?.edgeIds.has(edge.id) ?? false
+                            const isEdgeDimmed =
+                                highlightedSet !== null && !isEdgeHighlighted
 
                             return (
-                                <div key={l2Node.id} className="flex flex-col items-center min-w-[210px]">
-                                    {/* Badge Niveau 2 (Responsable / Cadre BTP) */}
-                                    <div className="mb-16 sm:mb-20">
-                                        <CircularGlass3DBadge
-                                            node={l2Node}
-                                            managerName={getManagerName(l2Node.managerId)}
-                                            theme={badgeTheme}
-                                            isHighlighted={isConnectedToHovered(l2Node.id)}
-                                            isSelected={activeNodeId === l2Node.id}
-                                            isManagerOfHovered={hoveredNode?.managerId === l2Node.id}
-                                            isSubordinateOfHovered={hoveredNode?.subordinateIds.includes(l2Node.id)}
-                                            onSelect={() => {
-                                                setActiveNodeId(l2Node.id)
-                                                setSelectedNodeForModal(l2Node)
-                                            }}
-                                            onHover={(h) => {
-                                                setHoveredNodeId(h ? l2Node.id : null)
-                                                calculateWires()
-                                            }}
-                                        />
-                                    </div>
-
-                                    {/* Subordonnés Niveau 3 rattachés à ce responsable */}
-                                    {subordinates.length > 0 ? (
-                                        <div className="flex flex-wrap justify-center items-start gap-8">
-                                            {subordinates.map(subNode => {
-                                                const subSubordinates = organigramNodes.filter(n => n.managerId === subNode.id)
-
-                                                return (
-                                                    <div key={subNode.id} className="flex flex-col items-center">
-                                                        <CircularGlass3DBadge
-                                                            node={subNode}
-                                                            managerName={getManagerName(subNode.managerId)}
-                                                            theme={badgeTheme}
-                                                            isHighlighted={isConnectedToHovered(subNode.id)}
-                                                            isSelected={activeNodeId === subNode.id}
-                                                            isManagerOfHovered={hoveredNode?.managerId === subNode.id}
-                                                            isSubordinateOfHovered={hoveredNode?.subordinateIds.includes(subNode.id)}
-                                                            onSelect={() => {
-                                                                setActiveNodeId(subNode.id)
-                                                                setSelectedNodeForModal(subNode)
-                                                            }}
-                                                            onHover={(h) => {
-                                                                setHoveredNodeId(h ? subNode.id : null)
-                                                                calculateWires()
-                                                            }}
-                                                        />
-
-                                                        {/* Subordonnés Niveau 4 éventuels */}
-                                                        {subSubordinates.length > 0 && (
-                                                            <div className="mt-14 flex flex-wrap justify-center gap-6">
-                                                                {subSubordinates.map(subSub => (
-                                                                    <CircularGlass3DBadge
-                                                                        key={subSub.id}
-                                                                        node={subSub}
-                                                                        managerName={getManagerName(subSub.managerId)}
-                                                                        theme={badgeTheme}
-                                                                        isHighlighted={isConnectedToHovered(subSub.id)}
-                                                                        isSelected={activeNodeId === subSub.id}
-                                                                        isManagerOfHovered={hoveredNode?.managerId === subSub.id}
-                                                                        isSubordinateOfHovered={hoveredNode?.subordinateIds.includes(subSub.id)}
-                                                                        onSelect={() => {
-                                                                            setActiveNodeId(subSub.id)
-                                                                            setSelectedNodeForModal(subSub)
-                                                                        }}
-                                                                        onHover={(h) => {
-                                                                            setHoveredNodeId(h ? subSub.id : null)
-                                                                            calculateWires()
-                                                                        }}
-                                                                    />
-                                                                ))}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )
-                                            })}
-                                        </div>
-                                    ) : (
-                                        <div className="flex justify-center text-[10px] text-slate-500 font-mono pt-4">
-                                            <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/5">Pôle autonome</span>
-                                        </div>
-                                    )}
-                                </div>
+                                <g key={edge.id}>
+                                    <path
+                                        d={edge.path}
+                                        fill="none"
+                                        strokeWidth={isEdgeHighlighted ? 2 : 1.5}
+                                        strokeLinecap="round"
+                                        className={`transition-all duration-200 ${
+                                            isEdgeHighlighted
+                                                ? 'stroke-indigo-500 dark:stroke-indigo-400'
+                                                : isEdgeDimmed
+                                                ? 'stroke-slate-200 dark:stroke-slate-800/80'
+                                                : 'stroke-slate-300 dark:stroke-slate-700'
+                                        }`}
+                                    />
+                                    {/* Subtle anchor points at curve ends */}
+                                    <circle
+                                        cx={edge.x2}
+                                        cy={edge.y2}
+                                        r={isEdgeHighlighted ? 3 : 2.25}
+                                        className={`transition-all duration-200 ${
+                                            isEdgeHighlighted
+                                                ? 'fill-indigo-500 dark:fill-indigo-400'
+                                                : isEdgeDimmed
+                                                ? 'fill-slate-200 dark:fill-slate-800'
+                                                : 'fill-slate-300 dark:fill-slate-700'
+                                        }`}
+                                    />
+                                </g>
                             )
                         })}
-                    </div>
-                </div>
-            </div>
+                    </svg>
 
-            {/* =========================================================================
-                3. LÉGENDE INFÉRIEURE
-               ========================================================================= */}
-            <div className="shrink-0 px-5 py-2.5 bg-slate-950/70 border-t border-white/10 flex flex-wrap items-center justify-between text-[11px] text-slate-400 gap-2 z-20">
-                <div className="flex items-center gap-4">
-                    <span className="font-semibold text-white">Sections de l'entreprise :</span>
-                    <span className="inline-flex items-center gap-1.5 text-amber-300">
-                        <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24]" />
-                        Direction
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-emerald-300">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
-                        Travaux & Chantiers
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-sky-300">
-                        <span className="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_6px_#38bdf8]" />
-                        Affaires & Commerce
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-indigo-300">
-                        <span className="w-2 h-2 rounded-full bg-indigo-400 shadow-[0_0_6px_#818cf8]" />
-                        Études & Métré
-                    </span>
-                </div>
+                    {/* Collaborator Cards */}
+                    {nodes.map(({ node, x, y }) => {
+                        const { member, department, depth, children } = node
+                        const deptMeta = DEPARTMENTS[department]
+                        const isRoot = depth === 0
+                        const isCollapsed = collapsedIds.has(node.id)
+                        const hasChildren = children.length > 0
 
-                <div className="text-[10px] text-slate-400 font-mono">
-                    ✦ Les fils courbés relient physiquement les supérieurs à leurs collaborateurs
-                </div>
-            </div>
+                        const isHovered = hoveredId === node.id
+                        const isInLineage =
+                            highlightedSet?.nodeIds.has(node.id) ?? false
+                        const matchesDept =
+                            activeDept === null || activeDept === department
 
-            {/* =========================================================================
-                4. MODALE DE PROFIL CLIC RAPIDE
-               ========================================================================= */}
-            <AnimatePresence>
-                {selectedNodeForModal && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-                        <motion.div
-                            initial={{ opacity: 0, scale: 0.94, y: 12 }}
-                            animate={{ opacity: 1, scale: 1, y: 0 }}
-                            exit={{ opacity: 0, scale: 0.94, y: 12 }}
-                            className="relative w-full max-w-md bg-[#111827] border border-white/20 rounded-3xl p-6 shadow-2xl text-white"
-                        >
-                            <button
-                                onClick={() => setSelectedNodeForModal(null)}
-                                className="absolute top-4 right-4 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                        const isDimmed =
+                            !matchesDept ||
+                            (highlightedSet !== null && !isInLineage)
+
+                        return (
+                            <div
+                                key={node.id}
+                                style={{
+                                    left: x,
+                                    top: y,
+                                    width: NODE_W,
+                                    height: NODE_H,
+                                }}
+                                onMouseEnter={() => setHoveredId(node.id)}
+                                onMouseLeave={() => setHoveredId(null)}
+                                onClick={() => {
+                                    if (dragStateRef.current.moved) return
+                                    onSelectMemberDetails?.(member)
+                                }}
+                                className={`group absolute rounded-xl bg-white dark:bg-[#131B2A] border transition-all duration-200 flex flex-col justify-between cursor-pointer ${
+                                    isHovered
+                                        ? 'border-indigo-400 dark:border-indigo-500/80 shadow-md -translate-y-0.5 z-20'
+                                        : isInLineage
+                                        ? 'border-indigo-300/80 dark:border-indigo-500/40 shadow-sm z-10'
+                                        : 'border-slate-200/90 dark:border-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_4px_12px_rgba(15,23,42,0.03)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.3)] hover:border-slate-300 dark:hover:border-slate-700'
+                                } ${isDimmed ? 'opacity-40' : 'opacity-100'}`}
                             >
-                                <X size={16} />
-                            </button>
+                                {/* Subtle top hairline accent for Direction root */}
+                                {isRoot && (
+                                    <div className="absolute inset-x-3 top-0 h-[2px] rounded-b-full bg-indigo-500 dark:bg-indigo-400" />
+                                )}
 
-                            {/* En-tête avec cercle 3D */}
-                            <div className="flex items-center gap-4 border-b border-white/10 pb-4">
-                                <div className="relative w-16 h-16 rounded-full overflow-hidden border-2 border-white/50 shadow-xl flex items-center justify-center bg-black shrink-0">
-                                    <img
-                                        src={selectedNodeForModal.niveau === 1 ? '/avatar-red.jpg' : '/avatar-black.jpg'}
-                                        alt={`${selectedNodeForModal.prenom} ${selectedNodeForModal.nom}`}
-                                        className="w-full h-full object-cover select-none pointer-events-none transform scale-105"
-                                    />
-                                    <div className="absolute bottom-1 px-1.5 py-0.2 rounded-full bg-black/80 border border-white/30 text-[9px] font-black text-white">
-                                        {selectedNodeForModal.initials}
-                                    </div>
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <h3 className="text-lg font-bold text-white truncate">
-                                        {selectedNodeForModal.prenom} {selectedNodeForModal.nom}
-                                    </h3>
-                                    <p className="text-xs text-slate-300 font-medium">
-                                        {selectedNodeForModal.posteComplet}
-                                    </p>
-                                    <span className="inline-block mt-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                                        Section : {selectedNodeForModal.departement}
-                                    </span>
-                                </div>
-                            </div>
+                                {/* Main Body */}
+                                <div className="p-3.5 pb-2.5 flex flex-col gap-2.5">
+                                    {/* Identity Row */}
+                                    <div className="flex items-start gap-2.5">
+                                        <div className="relative shrink-0">
+                                            <div
+                                                className={`w-9 h-9 rounded-[10px] border flex items-center justify-center text-xs font-semibold tracking-tight ${
+                                                    AVATAR_STYLES[
+                                                        member.accentColor
+                                                    ] || AVATAR_STYLES.indigo
+                                                }`}
+                                            >
+                                                {member.initials}
+                                            </div>
+                                            <span
+                                                title={member.statut}
+                                                className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-[#131B2A] ${
+                                                    STATUS_DOT[member.statut] ||
+                                                    'bg-emerald-500'
+                                                }`}
+                                            />
+                                        </div>
 
-                            {/* Hiérarchie */}
-                            <div className="my-4 space-y-2 text-xs">
-                                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/5 flex items-center justify-between">
-                                    <span className="text-slate-400 font-mono text-[11px]">Rattachement N+1 :</span>
-                                    <span className="font-semibold text-slate-200">
-                                        {selectedNodeForModal.managerId
-                                            ? getManagerName(selectedNodeForModal.managerId)
-                                            : 'Direction Générale (Présidence)'}
-                                    </span>
-                                </div>
-
-                                {selectedNodeForModal.subordinateIds.length > 0 && (
-                                    <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/5">
-                                        <span className="text-slate-400 block mb-1.5 font-mono text-[11px]">
-                                            Collaborateurs rattachés ({selectedNodeForModal.subordinateIds.length}) :
-                                        </span>
-                                        <div className="space-y-1">
-                                            {selectedNodeForModal.subordinateIds.map(subId => {
-                                                const sub = organigramNodes.find(n => n.id === subId)
-                                                return sub ? (
-                                                    <div key={subId} className="flex justify-between text-slate-300 font-medium text-[11px] bg-black/20 p-2 rounded-xl">
-                                                        <span>{sub.prenom} {sub.nom}</span>
-                                                        <span className="text-slate-400 text-[10px]">{sub.role}</span>
-                                                    </div>
-                                                ) : null
-                                            })}
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center justify-between gap-1">
+                                                <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                                                    {member.prenom} {member.nom}
+                                                </h3>
+                                                <ArrowUpRight
+                                                    size={13}
+                                                    className="shrink-0 text-slate-300 dark:text-slate-600 group-hover:text-indigo-500 dark:group-hover:text-indigo-400 transition-colors"
+                                                />
+                                            </div>
+                                            <p
+                                                title={member.role}
+                                                className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 leading-snug"
+                                            >
+                                                {member.role}
+                                            </p>
                                         </div>
                                     </div>
-                                )}
-                            </div>
 
-                            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
-                                <button
-                                    onClick={() => setSelectedNodeForModal(null)}
-                                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-slate-200 transition-colors"
-                                >
-                                    Fermer
-                                </button>
-                                {onSelectMemberDetails && (
+                                    {/* Department & Status Row */}
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span
+                                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-medium border truncate max-w-[165px] ${deptMeta.pillClass}`}
+                                        >
+                                            <span
+                                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${deptMeta.dotClass}`}
+                                            />
+                                            <span className="truncate">
+                                                {deptMeta.label}
+                                            </span>
+                                        </span>
+
+                                        <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 truncate">
+                                            {member.statut}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {/* Compact KPI Footer */}
+                                <div className="px-3.5 py-2 rounded-b-xl bg-slate-50/75 dark:bg-white/[0.02] border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px]">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="text-slate-400 dark:text-slate-500 text-[10px]">
+                                            CA
+                                        </span>
+                                        <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums truncate">
+                                            {formatCurrency(member.caEncaisse)}
+                                        </span>
+                                    </div>
+
+                                    <div className="h-3 w-px bg-slate-200 dark:bg-slate-800 mx-2 shrink-0" />
+
+                                    <div className="flex items-center gap-1 text-slate-600 dark:text-slate-300 shrink-0">
+                                        <HardHat
+                                            size={11}
+                                            className="text-slate-400 dark:text-slate-500"
+                                        />
+                                        <span className="font-semibold tabular-nums">
+                                            {member.nbChantiers}
+                                        </span>
+                                        <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                                            ch.
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {/* Subtle Branch Collapse / Expand Handle */}
+                                {hasChildren && (
                                     <button
-                                        onClick={() => {
-                                            const matched = members.find(m => m.id === selectedNodeForModal.memberId) || members[0]
-                                            if (matched) {
-                                                setSelectedNodeForModal(null)
-                                                onSelectMemberDetails(matched)
-                                            }
-                                        }}
-                                        className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-md transition-all"
+                                        type="button"
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => toggleCollapse(node.id, e)}
+                                        title={
+                                            isCollapsed
+                                                ? `Afficher les ${node.totalDescendants} collaborateurs`
+                                                : 'Replier cette branche'
+                                        }
+                                        className={`absolute -bottom-3 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-0.5 px-1.5 h-5 rounded-full text-[10px] font-semibold border shadow-xs transition-colors cursor-pointer ${
+                                            isCollapsed
+                                                ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-500'
+                                                : 'bg-white dark:bg-[#162032] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400'
+                                        }`}
                                     >
-                                        Consulter Dossier
-                                        <ArrowUpRight size={13} />
+                                        <span>{children.length}</span>
+                                        {isCollapsed ? (
+                                            <ChevronDown size={10} />
+                                        ) : (
+                                            <ChevronUp size={10} />
+                                        )}
                                     </button>
                                 )}
                             </div>
-                        </motion.div>
-                    </div>
-                )}
-            </AnimatePresence>
+                        )
+                    })}
+                </div>
+
+                {/* Floating Bottom-Left Navigation Hint */}
+                <div className="pointer-events-none absolute bottom-3.5 left-3.5 z-20 hidden sm:inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/85 dark:bg-[#131B2A]/85 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 shadow-2xs">
+                    <span>Glisser pour déplacer</span>
+                    <span className="text-slate-300 dark:text-slate-700">·</span>
+                    <span>Molette pour zoomer</span>
+                </div>
+
+                {/* Floating Bottom-Right Zoom & Fit Controls */}
+                <div className="absolute bottom-3.5 right-3.5 z-20 flex items-center gap-1 p-1 rounded-xl bg-white/95 dark:bg-[#131B2A]/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-800 shadow-sm">
+                    <button
+                        type="button"
+                        onClick={() => zoomByStep(-1)}
+                        disabled={zoom <= MIN_ZOOM}
+                        title="Dézoomer"
+                        className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 transition-colors cursor-pointer"
+                    >
+                        <ZoomOut size={14} />
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={resetZoom100}
+                        title="Zoom 100%"
+                        className="px-1.5 py-1 rounded-md text-[11px] font-mono font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 tabular-nums min-w-[44px] text-center transition-colors cursor-pointer"
+                    >
+                        {Math.round(zoom * 100)}%
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => zoomByStep(1)}
+                        disabled={zoom >= MAX_ZOOM}
+                        title="Zoomer"
+                        className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 transition-colors cursor-pointer"
+                    >
+                        <ZoomIn size={14} />
+                    </button>
+
+                    <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+
+                    <button
+                        type="button"
+                        onClick={() => fitToScreen(true)}
+                        title="Adapter à l'écran"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                        <Maximize2 size={13} />
+                        <span className="hidden sm:inline">Adapter</span>
+                    </button>
+
+                    {collapsedIds.size > 0 && (
+                        <>
+                            <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setCollapsedIds(new Set())
+                                }}
+                                title="Tout déplier"
+                                className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors cursor-pointer"
+                            >
+                                <RotateCcw size={13} />
+                            </button>
+                        </>
+                    )}
+                </div>
+            </div>
         </div>
     )
 }

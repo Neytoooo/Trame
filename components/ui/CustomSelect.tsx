@@ -61,7 +61,7 @@ export default function CustomSelect({
             </button>
 
             {isOpen && (
-                <div className="absolute z-50 top-[calc(100%+4px)] left-0 w-full rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-100 dark:border-slate-800 dark:bg-[#131B2A] dark:shadow-black/60">
+                <div className="absolute z-50 top-[calc(100%+4px)] left-0 min-w-full w-max max-w-[280px] rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-100 dark:border-slate-800 dark:bg-[#131B2A] dark:shadow-black/60">
                     <div className="max-h-[240px] overflow-y-auto no-scrollbar">
                         {options.map((option) => (
                             <button

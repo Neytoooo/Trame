@@ -346,7 +346,7 @@ export default function DepotClient({ initialPhotos, initialStats, recentDevis }
             </div>
 
             {/* --- 2. STATS BANNER --- */}
-            <div className="shrink-0 grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="shrink-0 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="p-3 rounded-2xl bg-white dark:bg-[#111726] border border-slate-200/80 dark:border-slate-800 shadow-xs flex items-center gap-3">
                     <div className="p-2 rounded-xl bg-violet-500/10 text-violet-400">
                         <ImageIcon size={18} />
@@ -362,7 +362,7 @@ export default function DepotClient({ initialPhotos, initialStats, recentDevis }
                         <FileText size={18} />
                     </div>
                     <div>
-                        <p className="text-[11px] font-medium text-slate-400 leading-none">Photos Rattachées</p>
+                        <p className="text-[11px] font-medium text-slate-400 leading-none">Photos Rattach?es</p>
                         <p className="text-lg font-black text-indigo-600 dark:text-indigo-400 mt-1 leading-none">{stats.linkedToDevisCount}</p>
                     </div>
                 </div>
@@ -374,16 +374,6 @@ export default function DepotClient({ initialPhotos, initialStats, recentDevis }
                     <div>
                         <p className="text-[11px] font-medium text-slate-400 leading-none">Devis avec Photos</p>
                         <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-1 leading-none">{stats.uniqueDevisCount}</p>
-                    </div>
-                </div>
-
-                <div className="p-3 rounded-2xl bg-white dark:bg-[#111726] border border-slate-200/80 dark:border-slate-800 shadow-xs flex items-center gap-3">
-                    <div className="p-2 rounded-xl bg-sky-500/10 text-sky-400">
-                        <Smartphone size={18} />
-                    </div>
-                    <div>
-                        <p className="text-[11px] font-medium text-slate-400 leading-none">Origine Mobile</p>
-                        <p className="text-xs font-bold text-slate-700 dark:text-slate-200 mt-1 truncate leading-none">Samsung S25+ 5G</p>
                     </div>
                 </div>
             </div>
