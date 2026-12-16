@@ -47,3 +47,7 @@ next-env.d.ts
 supabase/.temp/
 data/tunnel_url.txt
 data/server_session.json
+
+data/mobile_auth_handoffs.json
+data/pv_receptions.json
+public/uploads/

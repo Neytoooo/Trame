@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { GoogleGenerativeAI } from '@google/generative-ai'
 import { BTP_PRESTATIONS_CATALOG } from '@/lib/btpCatalog'
 import { createAndSyncMobileDevis, MobileDevisItem } from '@/lib/mobileDevisStore'
+import { resolveMobileAuthContext } from '@/lib/mobileAuth'
 
 interface ExtractedItem {
     description: string
@@ -21,11 +22,22 @@ interface ExtractedDevisData {
 }
 
 export async function POST(request: Request) {
+    const auth = await resolveMobileAuthContext(request)
+    if (!auth.authenticated) {
+        return NextResponse.json(
+            { success: false, error: auth.error },
+            { status: auth.status }
+        )
+    }
+
     if (!process.env.GEMINI_API_KEY) {
-        return NextResponse.json({
-            success: false,
-            error: 'Clé API Gemini non configurée sur le serveur KOTA'
-        }, { status: 500 })
+        return NextResponse.json(
+            {
+                success: false,
+                error: 'Clé API Gemini non configurée sur le serveur KOTA',
+            },
+            { status: 500 }
+        )
     }
 
     try {
@@ -33,23 +45,32 @@ export async function POST(request: Request) {
         const { imageBase64, mimeType = 'image/jpeg', textNotes = '' } = body
 
         if (!imageBase64 && !textNotes) {
-            return NextResponse.json({
-                success: false,
-                error: 'Veuillez fournir une image de notes ou du texte'
-            }, { status: 400 })
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: 'Veuillez fournir une image de notes ou du texte',
+                },
+                { status: 400 }
+            )
         }
 
         const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
-        
-        // Modèles disponibles avec bascule automatique
-        const candidateModels = ['gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest']
+
+        const candidateModels = [
+            'gemini-3.5-flash',
+            'gemini-3.5-flash-lite',
+            'gemini-3.8-flash',
+            'gemini-flash-latest',
+        ]
         let responseText = ''
         let lastError: any = null
 
-        // Extrait du catalogue BTP pour calibrer l'IA
-        const catalogSummary = BTP_PRESTATIONS_CATALOG.slice(0, 30).map(c => 
-            `- ${c.name} (Unité: ${c.unit}, Prix HT indicatif: ${c.price_ht}€, TVA: ${c.tva}%)`
-        ).join('\n')
+        const catalogSummary = BTP_PRESTATIONS_CATALOG.slice(0, 30)
+            .map(
+                (c) =>
+                    `- ${c.name} (Unité: ${c.unit}, Prix HT indicatif: ${c.price_ht}€, TVA: ${c.tva}%)`
+            )
+            .join('\n')
 
         const prompt = `
 Tu es un métreur et chiffreur expert pour une entreprise du bâtiment et travaux publics (BTP).
@@ -97,8 +118,8 @@ Format de retour JSON STRICT attendu :
             contents.push({
                 inlineData: {
                     data: cleanBase64,
-                    mimeType: mimeType
-                }
+                    mimeType: mimeType,
+                },
             })
         }
         contents.push(prompt)
@@ -109,15 +130,18 @@ Format de retour JSON STRICT attendu :
                     model: modelName,
                     generationConfig: {
                         responseMimeType: 'application/json',
-                        temperature: 0.2
-                    }
+                        temperature: 0.2,
+                    },
                 })
                 const result = await model.generateContent(contents)
                 responseText = result.response.text()
                 if (responseText) break
             } catch (err: any) {
                 lastError = err
-                console.warn(`Modèle ${modelName} échoué dans /from-photo, bascule...`, err.message)
+                console.warn(
+                    `Modèle ${modelName} échoué dans /from-photo, bascule...`,
+                    err.message
+                )
             }
         }
 
@@ -129,20 +153,22 @@ Format de retour JSON STRICT attendu :
         try {
             parsedData = JSON.parse(responseText)
         } catch {
-            return NextResponse.json({
-                success: false,
-                error: "L'IA n'a pas pu structurer l'analyse de l'image.",
-                raw: responseText
-            }, { status: 422 })
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: "L'IA n'a pas pu structurer l'analyse de l'image.",
+                    raw: responseText,
+                },
+                { status: 422 }
+            )
         }
 
-        // Création et synchronisation du devis dans KOTA (Supabase + Store local persistant + Notification)
-        const itemsToInsert: MobileDevisItem[] = (parsedData.items || []).map(item => ({
+        const itemsToInsert: MobileDevisItem[] = (parsedData.items || []).map((item) => ({
             description: item.description || 'Prestation BTP',
             quantity: Number(item.quantity) || 1,
             unit: item.unit || 'u',
             unit_price: Number(item.unit_price) || 0,
-            tva: Number(item.tva) || 10
+            tva: Number(item.tva) || 10,
         }))
 
         const syncResult = await createAndSyncMobileDevis({
@@ -151,7 +177,10 @@ Format de retour JSON STRICT attendu :
             clientAddress: parsedData.client_address || undefined,
             projectName: parsedData.project_name || 'Chantier Mobile',
             notes: parsedData.notes,
-            items: itemsToInsert
+            items: itemsToInsert,
+            companyId: auth.companyId,
+            userId: auth.userId,
+            supabase: auth.supabase,
         })
 
         return NextResponse.json({
@@ -164,16 +193,19 @@ Format de retour JSON STRICT attendu :
                 clientName: syncResult.devis.chantiers?.clients?.name || 'Client',
                 totalHT: syncResult.devis.total_ht,
                 itemsCount: syncResult.devis.items.length,
-                webEditUrl: `/dashboard/devis/${syncResult.devis.id}/edit`
+                webEditUrl: `/dashboard/devis/${syncResult.devis.id}/edit`,
             },
             notification: syncResult.notification,
-            extracted: parsedData
+            extracted: parsedData,
         })
     } catch (error: any) {
         console.error('Erreur API mobile devis photo:', error)
-        return NextResponse.json({
-            success: false,
-            error: error.message || 'Erreur interne du serveur'
-        }, { status: 500 })
+        return NextResponse.json(
+            {
+                success: false,
+                error: error.message || 'Erreur interne du serveur',
+            },
+            { status: 500 }
+        )
     }
 }
