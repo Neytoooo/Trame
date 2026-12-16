@@ -185,6 +185,17 @@ export default function PublicSignatureClient({
             setSignedAt(res.signedAt || new Date().toISOString())
             setDocumentHash(res.documentHash || null)
             setOtpVerified(Boolean(res.otpVerified))
+            try {
+                const msg = { devisId: payload.devis.id, status: 'signed', ts: Date.now() }
+                if (typeof BroadcastChannel !== 'undefined') {
+                    const bc = new BroadcastChannel('trame_devis_signature')
+                    bc.postMessage(msg)
+                    bc.close()
+                }
+                localStorage.setItem('trame_devis_signature_updated', JSON.stringify(msg))
+            } catch {
+                // ignore cross-tab notification errors
+            }
         } else {
             setErrorMsg(res.error || 'Une erreur est survenue lors de la signature.')
         }
@@ -203,6 +214,17 @@ export default function PublicSignatureClient({
         if (res.success) {
             setStatus('refused')
             setShowRefuseBox(false)
+            try {
+                const msg = { devisId: payload.devis.id, status: 'refused', ts: Date.now() }
+                if (typeof BroadcastChannel !== 'undefined') {
+                    const bc = new BroadcastChannel('trame_devis_signature')
+                    bc.postMessage(msg)
+                    bc.close()
+                }
+                localStorage.setItem('trame_devis_signature_updated', JSON.stringify(msg))
+            } catch {
+                // ignore cross-tab notification errors
+            }
         } else {
             setErrorMsg(res.error || 'Erreur lors du refus.')
         }

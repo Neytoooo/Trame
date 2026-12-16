@@ -84,6 +84,7 @@ export default function SendSignatureModal({
     }, [isOpen, signature, clientEmail, clientName])
 
     const handleGenerate = async (sendEmail: boolean, regenerate = false) => {
+        if (signature?.status === 'signed') return
         setLoading(true)
         setFeedback(null)
 

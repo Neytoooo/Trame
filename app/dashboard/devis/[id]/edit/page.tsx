@@ -1,7 +1,7 @@
-import { createClient } from '@/utils/supabase/server'
+import { createClient, getCachedUser } from '@/utils/supabase/server'
+import { extractDevisBtpMetadata } from '@/lib/devisMetadata'
+import { hydrateCompanySettings } from '@/lib/companySettingsMetadata'
 import { notFound } from 'next/navigation'
-import { ArrowLeft, User, Calendar, FileText, Camera } from 'lucide-react'
-import Link from 'next/link'
 import DevisEditor from '@/components/devis/DevisEditor'
 import { getMobileDevisById } from '@/lib/mobileDevisStore'
 
@@ -159,6 +159,18 @@ export default async function EditDevisPage({ params }: { params: Promise<{ id: 
         initialSignature = null
     }
 
+    // 3.6 Param?tres entreprise pour l'aper?u PDF instantan?
+    let initialCompanySettings: any = null
+    try {
+        const { data: dbCompany } = await supabase
+            .from('company_settings')
+            .select('*')
+            .maybeSingle()
+        if (dbCompany) initialCompanySettings = hydrateCompanySettings(dbCompany)
+    } catch {
+        initialCompanySettings = null
+    }
+
     const client = devisData.chantiers?.clients
 
     // Déballage des métadonnées BTP
@@ -190,52 +202,34 @@ export default async function EditDevisPage({ params }: { params: Promise<{ id: 
     })
 
     const chantierId = devisData.chantiers?.id || 'chantiers'
+    const initialBtpMetadata = extractDevisBtpMetadata(devisData)
+
+    const currentUser = await getCachedUser()
+    const metaFirst = currentUser?.user_metadata?.first_name || ''
+    const metaLast = currentUser?.user_metadata?.last_name || ''
+    const defaultOwnerName =
+        [metaFirst, metaLast].filter(Boolean).join(' ').trim() ||
+        currentUser?.email?.split('@')[0] ||
+        ''
 
     return (
-        <div className="h-full flex flex-col gap-2.5 overflow-hidden animate-in fade-in duration-300">
-            {/* HEADER NAVIGATION */}
-            <div className="flex items-center justify-between shrink-0">
-                <Link
-                    href={`/dashboard/chantiers/${chantierId}`}
-                    className="inline-flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131B2A] px-3.5 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors dark:text-slate-300 dark:hover:text-white shadow-xs hover:border-slate-300 dark:hover:border-slate-700"
-                >
-                    <ArrowLeft size={14} />
-                    Retour au chantier
-                </Link>
-
-                <div className="flex items-center gap-2">
-                    {devisData.reference && (
-                        <Link
-                            href={`/dashboard/depot?devis=${encodeURIComponent(devisData.reference)}`}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-violet-600/10 hover:bg-violet-600/20 text-violet-400 border border-violet-500/30 transition-all cursor-pointer shadow-xs"
-                            title="Consulter les photos du Dépôt rattachées à ce devis"
-                        >
-                            <Camera size={13} />
-                            <span>Photos du Dépôt ({devisData.reference})</span>
-                        </Link>
-                    )}
-
-                    <span className="rounded-full bg-violet-500/10 border border-violet-500/20 px-3 py-0.5 text-xs font-semibold text-violet-600 dark:text-violet-400 uppercase tracking-wide">
-                        Mode Édition Pro BTP
-                    </span>
-                </div>
-            </div>
-
-            {/* L'ÉDITEUR INTERACTIF */}
-            <div className="flex-1 min-h-0 flex flex-col">
-                <DevisEditor
-                    initialItems={mappedItems}
-                    devisId={devisData.id}
-                    articles={allArticles}
-                    initialName={devisData.name || ''}
-                    initialStatus={devisData.status || 'brouillon'}
-                    reference={devisData.reference}
-                    dateEmission={devisData.date_emission}
-                    chantierName={devisData.chantiers?.name || 'Chantier'}
-                    client={client}
-                    initialSignature={initialSignature}
-                />
-            </div>
+        <div className="h-full flex flex-col overflow-hidden animate-in fade-in duration-200">
+            <DevisEditor
+                initialItems={mappedItems}
+                devisId={devisData.id}
+                articles={allArticles}
+                initialName={devisData.name || ''}
+                initialStatus={devisData.status || 'brouillon'}
+                reference={devisData.reference}
+                dateEmission={devisData.date_emission}
+                chantierId={chantierId}
+                chantierName={devisData.chantiers?.name || 'Chantier'}
+                client={client}
+                initialSignature={initialSignature}
+                initialCompanySettings={initialCompanySettings}
+                initialBtpMetadata={initialBtpMetadata}
+                defaultOwnerName={defaultOwnerName}
+            />
         </div>
     )
 }

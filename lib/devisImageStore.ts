@@ -1,62 +1,80 @@
 import fs from 'fs'
 import path from 'path'
-
-const DEVIS_UPLOADS_DIR = path.join(process.cwd(), 'public', 'uploads', 'devis')
-
-function ensureDevisUploadsDir() {
-    if (!fs.existsSync(DEVIS_UPLOADS_DIR)) {
-        fs.mkdirSync(DEVIS_UPLOADS_DIR, { recursive: true })
-    }
-}
+import { uploadImageCloudFirst } from './cloudMediaStorage'
 
 /**
  * Crée une copie indépendante et permanente d'une photo pour un devis.
- * Même si la photo originale du Dépôt est supprimée du Dépôt, le devis
- * conserve sa propre copie intacte dans /uploads/devis/.
+ * Utilise Supabase Storage en priorité (compatible Vercel/cloud) avec repli local en dev.
  */
-export async function createDevisPhotoCopy(imageUrl: string, devisId: string): Promise<string> {
+export async function createDevisPhotoCopy(
+    imageUrl: string,
+    devisId: string
+): Promise<string> {
     try {
-        ensureDevisUploadsDir()
-
-        const ext = '.jpg'
         const safeDevisId = (devisId || 'devis').replace(/[^a-zA-Z0-9_-]/g, '_')
-        const fileName = `devis-${safeDevisId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}${ext}`
-        const targetPath = path.join(DEVIS_UPLOADS_DIR, fileName)
-        const targetUrl = `/uploads/devis/${fileName}`
+        let buffer: Buffer | null = null
+        let contentType = 'image/jpeg'
+        let ext = '.jpg'
 
-        // 1. Si c'est un fichier local sur le serveur (ex: /uploads/depot/photo-xyz.jpg)
+        // 1. Fichier local sur le serveur (ex: /uploads/depot/photo-xyz.jpg)
         if (imageUrl.startsWith('/uploads/')) {
             const cleanRelative = imageUrl.replace(/^\//, '').replace(/\//g, path.sep)
             const sourcePath = path.join(process.cwd(), 'public', cleanRelative)
             if (fs.existsSync(sourcePath)) {
-                fs.copyFileSync(sourcePath, targetPath)
-                return targetUrl
+                buffer = fs.readFileSync(sourcePath)
+                if (sourcePath.toLowerCase().endsWith('.png')) {
+                    contentType = 'image/png'
+                    ext = '.png'
+                } else if (sourcePath.toLowerCase().endsWith('.webp')) {
+                    contentType = 'image/webp'
+                    ext = '.webp'
+                }
             }
         }
 
-        // 2. Si c'est du base64
-        if (imageUrl.startsWith('data:image/')) {
-            const cleaned = imageUrl.replace(/^data:image\/\w+;base64,/, '').trim()
-            const buffer = Buffer.from(cleaned, 'base64')
-            fs.writeFileSync(targetPath, buffer)
-            return targetUrl
+        // 2. Image base64 dataURL
+        if (!buffer && imageUrl.startsWith('data:image/')) {
+            const mimeMatch = imageUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/)
+            if (mimeMatch?.[1]) {
+                contentType = mimeMatch[1]
+                if (contentType.includes('png')) ext = '.png'
+                else if (contentType.includes('webp')) ext = '.webp'
+            }
+            const cleaned = imageUrl.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim()
+            buffer = Buffer.from(cleaned, 'base64')
         }
 
-        // 3. Si c'est une URL distante HTTP/HTTPS
-        if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://')) {
+        // 3. URL distante HTTP/HTTPS (ex: Supabase Storage)
+        if (!buffer && (imageUrl.startsWith('http://') || imageUrl.startsWith('https://'))) {
             try {
                 const res = await fetch(imageUrl)
                 if (res.ok) {
-                    const arrayBuffer = await res.arrayBuffer()
-                    fs.writeFileSync(targetPath, Buffer.from(arrayBuffer))
-                    return targetUrl
+                    const ct = res.headers.get('content-type')
+                    if (ct && ct.startsWith('image/')) {
+                        contentType = ct.split(';')[0]
+                        if (contentType.includes('png')) ext = '.png'
+                        else if (contentType.includes('webp')) ext = '.webp'
+                    }
+                    buffer = Buffer.from(await res.arrayBuffer())
                 }
             } catch {
-                // Fallback
+                // fallback
             }
         }
 
-        return imageUrl
+        if (!buffer) return imageUrl
+
+        const fileName = `devis-${safeDevisId}-${Date.now()}-${Math.random()
+            .toString(36)
+            .slice(2, 6)}${ext}`
+
+        return await uploadImageCloudFirst({
+            buffer,
+            fileName,
+            contentType,
+            bucket: 'devis-media',
+            localSubDir: 'devis',
+        })
     } catch (e) {
         console.error('Erreur createDevisPhotoCopy:', e)
         return imageUrl

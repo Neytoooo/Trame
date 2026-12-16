@@ -1,4 +1,5 @@
 import { createClient } from '@/utils/supabase/server'
+import { getCurrentCompanyId } from '@/lib/company'
 import DevisList from '@/components/devis/DevisList'
 import AiDevisButton from '@/components/devis/AiDevisButton'
 import NewDevisButton from '@/components/devis/NewDevisButton'
@@ -8,11 +9,13 @@ export const dynamic = 'force-dynamic'
 
 export default async function DevisPage() {
     const supabase = await createClient()
+    const companyId = await getCurrentCompanyId(supabase)
+    const isUuidCompany = Boolean(companyId && companyId.length === 36)
 
-    // 1. Récupération des 10 premiers devis depuis Supabase
+    // 1. Récupération des devis de l'entreprise active depuis Supabase
     let dbDevis: any[] = []
     try {
-        const { data } = await supabase
+        let devisQuery = supabase
             .from('devis')
             .select(`
                 *,
@@ -23,14 +26,20 @@ export default async function DevisPage() {
                 )
             `)
             .order('created_at', { ascending: false })
-            .limit(15)
+            .limit(300)
+
+        if (isUuidCompany) {
+            devisQuery = devisQuery.eq('company_id', companyId)
+        }
+
+        const { data } = await devisQuery
         if (data) dbDevis = data
     } catch (e) {
         console.warn('Erreur récupération devis Supabase:', e)
     }
 
-    // 2. Fusion avec les devis créés via l'application mobile (Garantie temps réel 100%)
-    const localMobileDevis = getMobileDevis()
+    // 2. Fusion uniquement avec les devis mobiles de CETTE entreprise
+    const localMobileDevis = getMobileDevis(companyId)
     const seenIds = new Set(dbDevis.map((d: any) => d.id))
     const seenRefs = new Set(dbDevis.map((d: any) => d.reference))
 
@@ -42,25 +51,31 @@ export default async function DevisPage() {
     }
     mergedDevis.sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 
-    // 3. Récupérer la liste des chantiers pour la création rapide
-    const { data: chantiers } = await supabase
+    // 3. Chantiers et clients scopés à l'entreprise active
+    let chantiersQuery = supabase
         .from('chantiers')
         .select('id, name, clients ( name )')
         .order('created_at', { ascending: false })
 
-    const formattedChantiers = (chantiers || []).map((c: any) => ({
-        id: c.id,
-        name: c.name,
-        clientName: c.clients?.name
-    }))
-
-    // 4. Récupérer les clients pour création éventuelle
-    const { data: clients } = await supabase
+    let clientsQuery = supabase
         .from('clients')
         .select('id, name')
         .order('name')
 
-    // 5. Cibler uniquement les nodes des chantiers concernés (évite le scan complet de la table)
+    if (isUuidCompany) {
+        chantiersQuery = chantiersQuery.eq('company_id', companyId)
+        clientsQuery = clientsQuery.eq('company_id', companyId)
+    }
+
+    const [{ data: chantiers }, { data: clients }] = await Promise.all([chantiersQuery, clientsQuery])
+
+    const formattedChantiers = (chantiers || []).map((c: any) => ({
+        id: c.id,
+        name: c.name,
+        clientName: c.clients?.name,
+    }))
+
+    // 4. Cibler uniquement les nodes des chantiers concernés
     const chantierIds = Array.from(new Set(mergedDevis?.map((d: any) => d.chantiers?.id).filter(Boolean)))
     let linkedDevisIds: string[] = []
 
@@ -76,7 +91,6 @@ export default async function DevisPage() {
 
     return (
         <div className="h-full flex flex-col overflow-hidden animate-in fade-in duration-300">
-            {/* Header (Always Fixed) */}
             <div className="shrink-0 flex flex-col gap-4 md:flex-row md:items-center md:justify-between pb-4">
                 <div>
                     <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tight">Devis</h1>
@@ -85,7 +99,6 @@ export default async function DevisPage() {
 
                 <div className="flex items-center gap-3">
                     <AiDevisButton />
-                    
                     <NewDevisButton
                         chantiers={formattedChantiers}
                         clients={clients || []}

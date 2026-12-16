@@ -273,6 +273,7 @@ export async function importArticlesAction(articles: any[]) {
 }
 
 import { BTP_PRESTATIONS_CATALOG } from '@/lib/btpCatalog'
+import { matchesMultiWordQuery } from '@/lib/searchUtils'
 
 export async function restoreBtpCatalogNonDestructiveAction() {
     const supabase = await createClient()
@@ -352,36 +353,30 @@ export async function seedBtpCatalogAction() {
 
 export async function fetchArticlesAction(offset: number, search: string) {
     const supabase = await createClient()
-    const limit = 10
+    const limit = 50
+    const trimmed = search.trim()
 
-    let query = supabase
-        .from('articles')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .range(offset, offset + limit - 1)
+    if (trimmed) {
+        const { data, error } = await supabase
+            .from('articles')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(500)
 
-    if (search) {
-        query = query.or(`name.ilike.%${search}%,reference.ilike.%${search}%,supplier.ilike.%${search}%`)
-    }
+        if (error) {
+            console.error('Error searching articles:', error)
+        }
 
-    const { data, error } = await query
+        const dbArticles = data || []
+        const existingNames = new Set(dbArticles.map((a: any) => a.name?.trim().toLowerCase()))
+        const existingRefs = new Set(dbArticles.map((a: any) => a.reference?.trim().toLowerCase()).filter(Boolean))
 
-    if (error) {
-        console.error('Error fetching articles:', error)
-    }
-
-    // Si la table est encore vide et offset == 0, fournir les articles du catalogue pro comme aperçu
-    if ((!data || data.length === 0) && offset === 0) {
-        const filtered = search
-            ? BTP_PRESTATIONS_CATALOG.filter(a =>
-                a.name.toLowerCase().includes(search.toLowerCase()) ||
-                a.reference.toLowerCase().includes(search.toLowerCase()) ||
-                a.metier.toLowerCase().includes(search.toLowerCase()) ||
-                a.famille.toLowerCase().includes(search.toLowerCase())
-            )
-            : BTP_PRESTATIONS_CATALOG
-
-        return filtered.map((a, idx) => ({
+        const missingCatalog = BTP_PRESTATIONS_CATALOG.filter((a) => {
+            const n1 = a.name.trim().toLowerCase()
+            const n2 = `${a.name}\n${a.complement}`.trim().toLowerCase()
+            const ref = (a.reference || '').trim().toLowerCase()
+            return !existingNames.has(n1) && !existingNames.has(n2) && (!ref || !existingRefs.has(ref))
+        }).map((a, idx) => ({
             id: `btp_demo_${idx}`,
             name: `${a.name}\n${a.complement}`,
             category: a.category,
@@ -393,7 +388,44 @@ export async function fetchArticlesAction(offset: number, search: string) {
             stock: 50,
             min_stock: 10,
             supplier: `${a.metier} - ${a.famille}`,
-            is_catalog_template: true
+            is_catalog_template: true,
+        }))
+
+        const allItems = [...dbArticles, ...missingCatalog]
+        const matched = allItems.filter((a: any) =>
+            matchesMultiWordQuery(
+                [a.name, a.reference, a.supplier, a.category, a.unit, a.price_ht],
+                trimmed
+            )
+        )
+
+        return matched.slice(offset, offset + limit)
+    }
+
+    const { data, error } = await supabase
+        .from('articles')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .range(offset, offset + limit - 1)
+
+    if (error) {
+        console.error('Error fetching articles:', error)
+    }
+
+    if ((!data || data.length === 0) && offset === 0) {
+        return BTP_PRESTATIONS_CATALOG.map((a, idx) => ({
+            id: `btp_demo_${idx}`,
+            name: `${a.name}\n${a.complement}`,
+            category: a.category,
+            unit: a.unit,
+            price_ht: a.price_ht,
+            cost_ht: a.cost_ht,
+            reference: a.reference,
+            tva: a.tva,
+            stock: 50,
+            min_stock: 10,
+            supplier: `${a.metier} - ${a.famille}`,
+            is_catalog_template: true,
         }))
     }
 

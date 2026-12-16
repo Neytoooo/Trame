@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { FileDown, SlidersHorizontal, Check, X, Sparkles } from 'lucide-react'
 import { DevisPdfColumnConfig, DEFAULT_PDF_PRESETS } from '@/types/pdfExport'
 
@@ -10,10 +10,13 @@ interface Props {
     onGenerate: (config: DevisPdfColumnConfig) => Promise<void>;
     devisReference: string;
     clientName?: string;
+    initialConfig?: DevisPdfColumnConfig;
+    onConfigChange?: (config: DevisPdfColumnConfig) => void;
 }
 
-export default function DevisPdfExportModal({ isOpen, onClose, onGenerate, devisReference, clientName }: Props) {
+export default function DevisPdfExportModal({ isOpen, onClose, onGenerate, devisReference, clientName, initialConfig, onConfigChange }: Props) {
     const [config, setConfig] = useState<DevisPdfColumnConfig>(() => {
+        if (initialConfig) return initialConfig
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('trame_pdf_config_devis')
             if (saved) {
@@ -28,14 +31,26 @@ export default function DevisPdfExportModal({ isOpen, onClose, onGenerate, devis
     })
     const [isGenerating, setIsGenerating] = useState(false)
 
+    useEffect(() => {
+        if (isOpen && initialConfig) {
+            setConfig(initialConfig)
+        }
+    }, [isOpen, initialConfig])
+
     if (!isOpen) return null
 
     const toggleColumn = (key: keyof DevisPdfColumnConfig) => {
-        setConfig(prev => ({ ...prev, [key]: !prev[key] }))
+        setConfig(prev => {
+            const next = { ...prev, [key]: !prev[key] }
+            onConfigChange?.(next)
+            return next
+        })
     }
 
     const applyPreset = (presetKey: keyof typeof DEFAULT_PDF_PRESETS) => {
-        setConfig(DEFAULT_PDF_PRESETS[presetKey].config)
+        const next = DEFAULT_PDF_PRESETS[presetKey].config
+        setConfig(next)
+        onConfigChange?.(next)
     }
 
     const handleExport = async (saveAsDefault = false) => {

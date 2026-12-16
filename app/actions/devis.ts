@@ -5,7 +5,10 @@ import { getCurrentCompanyId } from '@/lib/company'
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { updateMobileDevis } from '@/lib/mobileDevisStore'
+import { updateMobileDevis, getMobileDevis } from '@/lib/mobileDevisStore'
+import { matchesMultiWordQuery } from '@/lib/searchUtils'
+import { type DevisBtpMetadata, mergeDevisMetadataIntoNotes } from '@/lib/devisMetadata'
+import { getNextSequentialReference } from '@/lib/numbering'
 
 export async function createEmptyDevis(chantierId: string) {
     const supabase = await createClient()
@@ -42,10 +45,8 @@ export async function createEmptyDevis(chantierId: string) {
         }
     }
 
-    const ref = `DEV-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`
-
-    // 1. Créer le devis brouillon avec rattachement entreprise
     const companyId = await getCurrentCompanyId(supabase)
+    const ref = await getNextSequentialReference(supabase, 'devis', 'DEV', companyId)
     const insertPayload: any = {
         chantier_id: chantierId,
         reference: ref,
@@ -172,12 +173,16 @@ export async function addLineFromArticle(devisId: string, articleId: string) {
     return { success: true }
 }
 
-export async function saveDevis(devisId: string, items: any[], devisData?: { name?: string, status?: string }) {
+export async function saveDevis(
+    devisId: string,
+    items: any[],
+    devisData?: { name?: string; status?: string; btpMetadata?: DevisBtpMetadata }
+) {
     // Si c'est un devis mobile / local
     if (devisId.startsWith('dev-mob-')) {
         const ok = updateMobileDevis(devisId, items, devisData)
         if (!ok) {
-            return { error: 'Erreur lors de la mise à jour du devis mobile' }
+            return { error: "Erreur lors de la mise \u00e0 jour du devis mobile" }
         }
         revalidatePath(`/dashboard/devis/${devisId}/edit`)
         revalidatePath('/dashboard/devis')
@@ -191,16 +196,44 @@ export async function saveDevis(devisId: string, items: any[], devisData?: { nam
         const updatePayload: Record<string, any> = {}
         if (devisData.name !== undefined) updatePayload.name = devisData.name
         if (devisData.status !== undefined && devisData.status !== null) updatePayload.status = devisData.status
+        if (devisData.btpMetadata !== undefined) updatePayload.btp_metadata = devisData.btpMetadata
 
         if (Object.keys(updatePayload).length > 0) {
-            const { error: devisError } = await supabase
+            let { error: devisError } = await supabase
                 .from('devis')
                 .update(updatePayload)
                 .eq('id', devisId)
 
+            // Fallback gracieux si la colonne btp_metadata n'est pas encore migree en base
+            if (
+                devisError &&
+                devisData.btpMetadata !== undefined &&
+                (devisError.code === 'PGRST204' ||
+                    devisError.code === '42703' ||
+                    devisError.message?.includes('btp_metadata'))
+            ) {
+                const { data: existingRow } = await supabase
+                    .from('devis')
+                    .select('notes')
+                    .eq('id', devisId)
+                    .maybeSingle()
+
+                const { btp_metadata, ...fallbackPayload } = updatePayload
+                fallbackPayload.notes = mergeDevisMetadataIntoNotes(
+                    existingRow?.notes,
+                    devisData.btpMetadata
+                )
+
+                const retry = await supabase
+                    .from('devis')
+                    .update(fallbackPayload)
+                    .eq('id', devisId)
+                devisError = retry.error
+            }
+
             if (devisError) {
                 console.error("Erreur update devis:", devisError)
-                return { error: "Erreur lors de la mise à jour des infos du devis : " + devisError.message }
+                return { error: "Erreur lors de la mise \u00e0 jour des infos du devis : " + devisError.message }
             }
 
             // AUTOMATION: TRIGGER GLOBAL INTEGRITY CHECK
@@ -380,9 +413,57 @@ export async function deleteDevis(devisId: string) {
 
 export async function fetchDevisAction(offset: number, search: string) {
     const supabase = await createClient()
-    const limit = 10
+    const limit = 50
+    const trimmed = search.trim()
 
-    let query = supabase
+    if (trimmed) {
+        const { data, error } = await supabase
+            .from('devis')
+            .select(`
+                *,
+                chantiers (
+                    id,
+                    name,
+                    clients ( id, name )
+                )
+            `)
+            .order('created_at', { ascending: false })
+            .limit(400)
+
+        if (error) {
+            console.error('Error searching devis:', error)
+            return []
+        }
+
+        const dbDevis = data || []
+        const currentCompanyId = await getCurrentCompanyId(supabase)
+        const mobileDevis = getMobileDevis(currentCompanyId)
+        const seenIds = new Set(dbDevis.map((d: any) => d.id))
+        const seenRefs = new Set(dbDevis.map((d: any) => d.reference))
+        const merged = [
+            ...dbDevis,
+            ...mobileDevis.filter((m: any) => !seenIds.has(m.id) && !seenRefs.has(m.reference)),
+        ]
+
+        const matched = merged.filter((d: any) =>
+            matchesMultiWordQuery(
+                [
+                    d.reference,
+                    d.name,
+                    d.status,
+                    d.notes,
+                    d.chantiers?.name,
+                    d.chantiers?.clients?.name,
+                    d.total_ttc || (d.total_ht ? (Number(d.total_ht) * 1.2).toFixed(2) : ""),
+                ],
+                trimmed
+            )
+        )
+
+        return matched.slice(offset, offset + limit)
+    }
+
+    const { data, error } = await supabase
         .from('devis')
         .select(`
             *,
@@ -395,18 +476,331 @@ export async function fetchDevisAction(offset: number, search: string) {
         .order('created_at', { ascending: false })
         .range(offset, offset + limit - 1)
 
-    // Wait, searching in relations like chantiers.clients.name is not supported by default ilike on the main table without postgrest view.
-    // We will search by reference and name on the devis table.
-    if (search) {
-        query = query.or(`reference.ilike.%${search}%,name.ilike.%${search}%`)
-    }
-
-    const { data, error } = await query
-
     if (error) {
         console.error('Error fetching devis:', error)
         return []
     }
 
     return data || []
+}
+
+export async function createAutomationTestDevisAction(chantierId: string) {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+
+    if (!user) return { success: false, error: 'Non connecté' }
+    if (!chantierId) return { success: false, error: 'Chantier introuvable' }
+
+    let profileId: string | null = null
+    const { data: profile } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('id', user.id)
+        .maybeSingle()
+
+    if (profile) {
+        profileId = profile.id
+    }
+
+    const companyId = await getCurrentCompanyId(supabase)
+    const suffix = Date.now().toString().slice(-4)
+    const year = new Date().getFullYear()
+
+    const templates = [
+        {
+            reference: `DEV-${year}-PETIT-${suffix}`,
+            name: 'Test Auto — Petit montant (< 5 000 €)',
+            status: 'en_attente',
+            total_ht: 2400,
+            notes: 'Devis de test automatisation (< 5 000 € TTC, en attente de signature). Idéal pour tester la signature client + la branche NON d’une condition > 5 000 €.',
+            items: [
+                {
+                    item_type: 'section',
+                    description: '1. Préparation & Travaux légers',
+                    quantity: 1,
+                    unit: '',
+                    unit_price: 0,
+                    cost_price: 0,
+                    tva: 20,
+                    position: 0,
+                },
+                {
+                    item_type: 'item',
+                    description: 'Protection de chantier et bâchage complet',
+                    quantity: 1,
+                    unit: 'forfait',
+                    unit_price: 600,
+                    cost_price: 250,
+                    tva: 20,
+                    position: 1,
+                },
+                {
+                    item_type: 'item',
+                    description: 'Reprise d’enduit localisée et peinture façade (2 couches)',
+                    quantity: 30,
+                    unit: 'm²',
+                    unit_price: 60,
+                    cost_price: 28,
+                    tva: 20,
+                    position: 2,
+                },
+            ],
+        },
+        {
+            reference: `DEV-${year}-GROS-${suffix}`,
+            name: 'Test Auto — Gros montant (> 5 000 €)',
+            status: 'en_attente',
+            total_ht: 8500,
+            notes: 'Devis de test automatisation (> 5 000 € TTC, en attente de signature). Idéal pour tester la signature client + la branche OUI (ex: Facture Acompte 30%).',
+            items: [
+                {
+                    item_type: 'section',
+                    description: '1. Installation & Ravalement complet',
+                    quantity: 1,
+                    unit: '',
+                    unit_price: 0,
+                    cost_price: 0,
+                    tva: 20,
+                    position: 0,
+                },
+                {
+                    item_type: 'item',
+                    description: 'Montage, location et démontage d’échafaudage sécurisé',
+                    quantity: 1,
+                    unit: 'forfait',
+                    unit_price: 2500,
+                    cost_price: 1200,
+                    tva: 20,
+                    position: 1,
+                },
+                {
+                    item_type: 'item',
+                    description: 'Ravalement complet façade avec revêtement imperméable I3',
+                    quantity: 100,
+                    unit: 'm²',
+                    unit_price: 60,
+                    cost_price: 30,
+                    tva: 20,
+                    position: 2,
+                },
+            ],
+        },
+        {
+            reference: `DEV-${year}-SIGNE-${suffix}`,
+            name: 'Test Auto — Déjà signé (> 5 000 €)',
+            status: 'signe',
+            total_ht: 12000,
+            notes: 'Devis de test automatisation déjà signé (14 400 € TTC). Permet de déclencher immédiatement la cascade d’automatisations dès sa liaison au bloc Devis.',
+            items: [
+                {
+                    item_type: 'section',
+                    description: '1. Rénovation façade & zinguerie',
+                    quantity: 1,
+                    unit: '',
+                    unit_price: 0,
+                    cost_price: 0,
+                    tva: 20,
+                    position: 0,
+                },
+                {
+                    item_type: 'item',
+                    description: 'Traitement fissures, sous-couche et finition minérale',
+                    quantity: 150,
+                    unit: 'm²',
+                    unit_price: 60,
+                    cost_price: 32,
+                    tva: 20,
+                    position: 1,
+                },
+                {
+                    item_type: 'item',
+                    description: 'Fourniture et pose couvertines aluminium sur acrotères',
+                    quantity: 50,
+                    unit: 'ml',
+                    unit_price: 60,
+                    cost_price: 28,
+                    tva: 20,
+                    position: 2,
+                },
+            ],
+        },
+        {
+            reference: `DEV-${year}-BROUILLON-${suffix}`,
+            name: 'Test Auto — Brouillon (en préparation)',
+            status: 'brouillon',
+            total_ht: 3500,
+            notes: 'Devis de test en brouillon. Permet de vérifier que l’étape Devis reste en attente tant que le devis n’est pas approuvé/signé.',
+            items: [
+                {
+                    item_type: 'section',
+                    description: '1. Lot peinture intérieure',
+                    quantity: 1,
+                    unit: '',
+                    unit_price: 0,
+                    cost_price: 0,
+                    tva: 20,
+                    position: 0,
+                },
+                {
+                    item_type: 'item',
+                    description: 'Préparation supports et mise en peinture acrylique mate',
+                    quantity: 100,
+                    unit: 'm²',
+                    unit_price: 35,
+                    cost_price: 16,
+                    tva: 20,
+                    position: 1,
+                },
+            ],
+        },
+    ]
+
+    const createdDevis: any[] = []
+
+    for (const tpl of templates) {
+        const insertPayload: Record<string, any> = {
+            chantier_id: chantierId,
+            reference: tpl.reference,
+            name: tpl.name,
+            status: tpl.status,
+            total_ht: tpl.total_ht,
+            notes: tpl.notes,
+            company_id: companyId,
+            created_by: profileId,
+        }
+
+        let { data: inserted, error } = await supabase
+            .from('devis')
+            .insert(insertPayload)
+            .select('id, reference, name, status, total_ht')
+            .single()
+
+        if (error && (error.code === 'PGRST204' || error.message?.includes('company_id'))) {
+            const { company_id: _ignored, ...fallbackPayload } = insertPayload
+            const retry = await supabase
+                .from('devis')
+                .insert(fallbackPayload)
+                .select('id, reference, name, status, total_ht')
+                .single()
+            inserted = retry.data
+            error = retry.error
+        }
+
+        if (error || !inserted) {
+            console.error('Erreur création devis de test:', error)
+            return {
+                success: false,
+                error: error?.message || 'Erreur lors de la création des devis de test',
+            }
+        }
+
+        const itemsPayload = tpl.items.map((item) => ({
+            devis_id: inserted.id,
+            item_type: item.item_type,
+            description: item.description,
+            quantity: item.quantity,
+            unit: item.unit,
+            unit_price: item.unit_price,
+            cost_price: item.cost_price,
+            tva: item.tva,
+            position: item.position,
+            details: {},
+        }))
+
+        const { error: itemsErr } = await supabase.from('devis_items').insert(itemsPayload)
+        if (itemsErr) {
+            console.warn('Erreur insertion lignes devis de test:', itemsErr)
+        }
+
+        createdDevis.push({
+            ...inserted,
+            total_ttc: Number(inserted.total_ht || 0) * 1.2,
+        })
+    }
+
+    revalidatePath(`/dashboard/chantiers/${chantierId}`)
+    revalidatePath(`/dashboard/chantiers/${chantierId}/suivi`)
+    revalidatePath('/dashboard/devis')
+
+    return { success: true, devis: createdDevis }
+}
+
+
+export async function duplicateDevis(devisId: string) {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return { error: 'Non connecte' }
+
+    const { data: orig, error: origErr } = await supabase
+        .from('devis')
+        .select('*, devis_items(*)')
+        .eq('id', devisId)
+        .single()
+
+    if (origErr || !orig) {
+        return { error: 'Devis source introuvable' }
+    }
+
+    const companyId = await getCurrentCompanyId(supabase)
+    const nextRef = await getNextSequentialReference(supabase, 'devis', 'DEV', companyId)
+    const baseName = (orig.name || orig.reference || 'Devis').replace(/\s*\(Copie\)$/i, '')
+
+    const insertPayload: Record<string, any> = {
+        chantier_id: orig.chantier_id,
+        reference: nextRef,
+        name: `${baseName} (Copie)`,
+        status: 'brouillon',
+        total_ht: orig.total_ht || 0,
+        notes: orig.notes || null,
+        btp_metadata: orig.btp_metadata || {},
+        company_id: companyId,
+        created_by: orig.created_by || null,
+    }
+
+    let { data: created, error: insErr } = await supabase
+        .from('devis')
+        .insert(insertPayload)
+        .select()
+        .single()
+
+    if (insErr && (insErr.code === 'PGRST204' || insErr.code === '42703')) {
+        const { btp_metadata, company_id, ...fallbackPayload } = insertPayload
+        const retry = await supabase
+            .from('devis')
+            .insert(fallbackPayload)
+            .select()
+            .single()
+        created = retry.data
+        insErr = retry.error
+    }
+
+    if (insErr || !created) {
+        return { error: 'Erreur lors de la duplication : ' + (insErr?.message || '') }
+    }
+
+    if (orig.devis_items && orig.devis_items.length > 0) {
+        const sorted = [...orig.devis_items].sort(
+            (a: any, b: any) => (a.position ?? 0) - (b.position ?? 0)
+        )
+        const copiedItems = sorted.map((it: any, idx: number) => ({
+            devis_id: created.id,
+            description: it.description,
+            quantity: it.quantity,
+            unit: it.unit,
+            unit_price: it.unit_price,
+            cost_price: it.cost_price ?? 0,
+            tva: it.tva ?? 10,
+            position: it.position ?? idx,
+            article_id: it.article_id || null,
+            details: it.details || {},
+            item_type: it.item_type || 'item',
+        }))
+        await supabase.from('devis_items').insert(copiedItems)
+    }
+
+    revalidatePath('/dashboard/devis')
+    if (orig.chantier_id) {
+        revalidatePath(`/dashboard/chantiers/${orig.chantier_id}`)
+    }
+    return { success: true, devisId: created.id, reference: nextRef }
 }

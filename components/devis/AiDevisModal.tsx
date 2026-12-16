@@ -76,7 +76,7 @@ export default function AiDevisModal({ onClose }: { onClose: () => void }) {
                 {/* Body */}
                 <div className="p-6 space-y-4">
                     <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-4 text-xs text-slate-300 leading-relaxed">
-                        Collez ci-dessous le contenu de l&apos;email ou la demande du client. L&apos;Intelligence Artificielle va analyser le texte, extraire les besoins, et chercher dans votre catalogue les articles correspondants pour créer un brouillon de devis complet.
+                        Collez ci-dessous l&apos;email, la note de visite ou la demande du client. L&apos;IA extrait automatiquement les coordonnées client, crée le chantier, structure le devis en lots (avec vos articles du catalogue en priorité ou des ouvrages BTP chiffrés automatiquement si votre catalogue est vide) et applique les bons taux de TVA.
                     </div>
 
                     <div className="space-y-2">
